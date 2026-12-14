@@ -15,15 +15,15 @@ from stitch.observability import (
     resource_attributes_from_env,
     shutdown_tracing,
 )
-
-from .auth import validate_auth_config_at_startup
-from .db.config import dispose_engine
 from .middleware import register_middlewares
+from .db.config import dispose_engine
+from .auth import get_auth_provider
+from .settings import Settings, get_settings
+
 from .routers.auth import router as auth_router
 from .routers.health import router as health_router
 from .routers.oil_gas_field_sources import router as ogfield_source_router
 from .routers.oil_gas_fields import router as ogfield_resource_router
-from .settings import Settings, get_settings
 from .v2 import stitch_api_v2
 
 base_router = APIRouter(prefix="/api/v1")
@@ -37,14 +37,14 @@ base_router.include_router(ogfield_source_router)
 async def lifespan(app: FastAPI):
     app.state.started_at = datetime.now(UTC)
     app.state.auth_config_validated = False
-    validate_auth_config_at_startup()
+    get_auth_provider()
     app.state.auth_config_validated = True
     yield
     await dispose_engine()
     shutdown_tracing(getattr(app.state, "tracer_provider", None))
 
 
-async def db_unavailable_handler(_request: Request, _exc: OperationalError):
+async def db_unavailable_handler(_request: Request, _exc: Exception) -> JSONResponse:
     return JSONResponse(
         status_code=HTTP_503_SERVICE_UNAVAILABLE,
         content={"detail": "Database unavailable."},

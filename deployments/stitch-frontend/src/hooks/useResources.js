@@ -7,7 +7,11 @@ import {
   DEFAULT_PAGE_SIZE,
   DEFAULT_PAGE,
 } from "../queries/resources";
-import { createSourceForResource, reviewMergeCandidate } from "../queries/api";
+import {
+  createMergeCandidate,
+  createSourceForResource,
+  reviewMergeCandidate,
+} from "../queries/api";
 import mockResources from "../mockData/og_field_resources.json";
 import { FILTER_FIELDS } from "../config/filters";
 import {
@@ -394,6 +398,16 @@ export function useCreateSourceForResource(endpoint = "oil-gas-fields") {
   return useAuthenticatedMutation({
     mutationFn: (fetcher, { resourceId, payload }) =>
       createSourceForResource(config, resourceId, payload, fetcher, endpoint),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [endpoint] }),
+  });
+}
+
+export function useCreateMergeCandidate(endpoint = "oil-gas-fields") {
+  const config = useConfig();
+  const queryClient = useQueryClient();
+  return useAuthenticatedMutation({
+    mutationFn: (fetcher, resourceIds) =>
+      createMergeCandidate(config, resourceIds, fetcher, endpoint),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [endpoint] }),
   });
 }

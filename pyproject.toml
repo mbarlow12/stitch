@@ -10,7 +10,6 @@ members = [
   "deployments/api",
   "deployments/seed",
   "deployments/stitch-llm",
-  "packages/stitch-auth",
   "packages/stitch-client",
   "packages/stitch-observability",
   "packages/stitch-ogsi",
@@ -19,7 +18,6 @@ members = [
 ]
 
 [tool.uv.sources]
-stitch-auth = { workspace = true }
 stitch-client = { workspace = true }
 
 [dependency-groups]
