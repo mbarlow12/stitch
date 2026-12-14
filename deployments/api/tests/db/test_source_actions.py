@@ -99,7 +99,6 @@ class TestSourceDetailAction:
 
 
 class TestSourceLicensing:
-    """Callers only see source rows they are licensed to read."""
 
     @pytest.fixture
     async def gem_and_rmi_ids(

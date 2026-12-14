@@ -8,7 +8,8 @@ import httpx2
 import pytest
 from openai import AsyncOpenAI
 from pytest_mock import MockerFixture
-from stitch.ogsi.model import GemSourceView, OGFieldDetailView
+from stitch.core import llm as core_llm
+from stitch.ogsi.model import GemSourceView
 from stitch.ogsi.model.og_field import OilGasFieldBase
 
 from stitch.api import llm
@@ -17,8 +18,8 @@ RESOURCE_ID = 42
 DETAIL_ID = 7
 
 
-def _detail_view(**values: Any) -> OGFieldDetailView:
-    return OGFieldDetailView(
+def _detail_view(**values: Any) -> llm.OGFieldSuggestable:
+    return llm.OGFieldSuggestable(
         id=DETAIL_ID,
         data=OilGasFieldBase(**{"name": "Alpha Field", "country": None, **values}),
         provenance={"name": "gem"},
@@ -64,7 +65,7 @@ def _use_client(mocker: MockerFixture, handler) -> None:
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
         max_retries=0,
     )
-    mocker.patch.object(llm, "get_llm_client", return_value=client)
+    mocker.patch.object(core_llm, "get_llm_client", return_value=client)
 
 
 def _responder(body: dict[str, Any], captured: dict[str, Any] | None = None):
@@ -76,9 +77,11 @@ def _responder(body: dict[str, Any], captured: dict[str, Any] | None = None):
     return handler
 
 
-def _suggest(session, fields: list[str]) -> list[llm.FieldSuggestion]:
+def _suggest(
+    session, fields: list[llm.AllowedSuggestionField]
+) -> list[core_llm.FieldSuggestion]:
     return asyncio.run(
-        llm.suggest_missing_field_values(
+        llm.og_suggest_missing_field_values(
             session=session, resource_id=RESOURCE_ID, fields=fields
         )
     )
@@ -93,7 +96,7 @@ def _value_schema(body: dict[str, Any]) -> dict[str, Any]:
 @pytest.fixture
 def load_context(mocker: MockerFixture) -> AsyncMock:
     return mocker.patch.object(
-        llm, "load_suggestion_context", return_value=_detail_view()
+        llm, "_load_suggestion_context", return_value=_detail_view()
     )
 
 
@@ -119,6 +122,7 @@ def test_request_carries_web_search_and_the_field_schema(
     _suggest(mock_session, [field])
 
     assert captured["tools"] == [{"type": "web_search"}]
+    assert "web_search_call.action.sources" in captured["include"]
     assert captured["store"] is False
     assert re.fullmatch(r"[A-Za-z0-9_-]{1,64}", captured["text"]["format"]["name"])
     assert expected_schema.items() <= _value_schema(captured).items()
@@ -127,12 +131,23 @@ def test_request_carries_web_search_and_the_field_schema(
 def test_result_carries_value_citations_model_and_response(
     mocker, mock_session, load_context
 ):
+    url = "https://example.com/basin"
     parsed = {
         "value": "Midland",
         "rationale": "Public sources name the Midland basin.",
-        "citations": [{"url": "https://example.com/basin", "title": "Basin report"}],
+        "citations": [{"url": url, "title": "Basin report"}],
     }
-    _use_client(mocker, _responder(_response_body(parsed)))
+    body = _response_body(parsed)
+    body["output"].insert(
+        0,
+        {
+            "id": "ws_1",
+            "type": "web_search_call",
+            "status": "completed",
+            "action": {"type": "search", "sources": [{"type": "url", "url": url}]},
+        },
+    )
+    _use_client(mocker, _responder(body))
 
     suggestions = _suggest(mock_session, ["basin"])
 
@@ -141,9 +156,7 @@ def test_result_carries_value_citations_model_and_response(
     assert suggestion.field == "basin"
     assert suggestion.value == "Midland"
     assert suggestion.rationale == "Public sources name the Midland basin."
-    assert suggestion.citations == [
-        llm.Citation(url="https://example.com/basin", title="Basin report")
-    ]
+    assert suggestion.citations == [core_llm.Citation(url=url, title="Basin report")]
     assert suggestion.model == "gpt-test"
     assert suggestion.resource_id == RESOURCE_ID
     assert suggestion.foundry_response["id"] == "resp_1"
@@ -152,7 +165,7 @@ def test_result_carries_value_citations_model_and_response(
 def test_only_missing_fields_are_requested(mocker, mock_session):
     mocker.patch.object(
         llm,
-        "load_suggestion_context",
+        "_load_suggestion_context",
         return_value=_detail_view(basin="Permian", discovery_year=None),
     )
     parsed = {"value": 1998, "rationale": "Sources agree.", "citations": []}
@@ -187,7 +200,7 @@ def test_request_failures_become_azure_responses_error(
 ):
     _use_client(mocker, handler)
 
-    with pytest.raises(llm.AzureResponsesError):
+    with pytest.raises(core_llm.AzureResponsesError):
         _suggest(mock_session, ["basin"])
 
 
@@ -197,5 +210,5 @@ def test_missing_message_item_becomes_model_output_error(
     body = _response_body({"value": None, "rationale": "", "citations": []}, output=[])
     _use_client(mocker, _responder(body))
 
-    with pytest.raises(llm.ModelOutputError):
+    with pytest.raises(core_llm.ModelOutputError):
         _suggest(mock_session, ["basin"])

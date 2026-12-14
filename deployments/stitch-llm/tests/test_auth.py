@@ -14,7 +14,6 @@ from stitch.llm.settings import Settings
 
 
 def _use_auth0(monkeypatch: pytest.MonkeyPatch, verify) -> None:
-    """Enable auth and stand in for the Auth0 library's token verification."""
     monkeypatch.setattr(
         auth_module, "get_settings", lambda: Settings(auth_disabled=False)
     )

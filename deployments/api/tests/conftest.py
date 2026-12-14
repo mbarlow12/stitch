@@ -89,7 +89,6 @@ def mock_uow(mock_session: MagicMock) -> MagicMock:
 def grant(
     integration_session_factory: async_sessionmaker[AsyncSession],
 ) -> Callable[..., None]:
-    """Authenticate requests as a caller holding exactly the given permissions."""
 
     def _grant(permissions: Collection[str], sub: str = "test|user-1") -> None:
         provider = StaticAuthProvider(

@@ -53,8 +53,6 @@ _DEV_CLAIMS = TokenClaims(
     raw={},
 )
 
-# auto_error=False so that when AUTH_DISABLED=true the missing header
-# doesn't trigger a 403 before our custom handler runs.
 _bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -65,7 +63,6 @@ def validate_auth_config_at_startup() -> None:
         logger.warning("Auth is disabled — all requests use dev credentials")
         return
 
-    # fail fast if OIDC config is invalid
     get_auth0()
 
 
@@ -82,13 +79,6 @@ async def get_token_claims(
     request: Request,
     _credential: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> TokenClaims:
-    """Extract and validate JWT from Authorization header.
-
-    The ``_credential`` parameter exists solely so FastAPI registers the
-    HTTPBearer security scheme in the OpenAPI spec (Swagger "Authorize"
-    button).  Actual token parsing still uses the raw header so we can
-    return precise 401 messages for missing/malformed values.
-    """
     if get_settings().auth_disabled:
         return _DEV_CLAIMS
 
@@ -133,9 +123,6 @@ def require_permissions(*required_permissions: str):
 
 
 async def get_current_user(claims: Claims) -> User:
-    """
-    Resolve validated token claims to a lightweight request user.
-    """
     if get_settings().auth_disabled:
         return User(
             id=1,

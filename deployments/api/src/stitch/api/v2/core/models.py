@@ -1,12 +1,10 @@
 from __future__ import annotations
 from queue import Queue
-from collections.abc import Callable, Generator, Iterator
-from urllib3.util.ssl_ import attr
-from collections import defaultdict
+from collections.abc import Iterator
 
 from datetime import datetime
-from dataclasses import dataclass, field
-from typing import Literal, ClassVar, NamedTuple, cast, Mapping
+from dataclasses import dataclass
+from typing import Literal, ClassVar, NamedTuple, Mapping
 from uuid import UUID
 from pydantic import BaseModel, JsonValue, ConfigDict
 

@@ -3,13 +3,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from stitch.api.db.model import ResourceModel
 from sqlalchemy import select
-from stitch.ogsi.model import OGFieldResource
+from stitch.ogsi.model import OGFieldResource, OGSISrcKey
 
 from .errors import EntityNotFoundError
 
 
 class ResourceRepository:
     session: AsyncSession
+    licensed_sources: list[OGSISrcKey]
 
     async def get_by_id(self, id: int) -> OGFieldResource:
         stmt = (
@@ -22,5 +23,5 @@ class ResourceRepository:
             raise EntityNotFoundError(f"No Resource with id `{id}` found.")
         await self.session.refresh(model, ["memberships"])
         return await resource_model_to_entity(
-            self.session, model, licensed_sources=licensed_sources
+            self.session, model, licensed_sources=self.licensed_sources
         )

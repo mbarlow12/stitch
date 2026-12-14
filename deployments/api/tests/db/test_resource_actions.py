@@ -2188,7 +2188,6 @@ class TestMembershipUniqueness:
 
 
 class TestProfileMask:
-    """Callers must hold exactly one stored read-model profile."""
 
     @pytest.mark.parametrize(
         ("sources", "reason"),
