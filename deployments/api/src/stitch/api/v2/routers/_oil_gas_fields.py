@@ -39,7 +39,12 @@ async def query_resources(
 
 
 @router.get("/{id}")
-def get_resource(id: int) -> OGFieldDetailView: ...
+async def get_resource(
+    id: int,
+    claims: Annotated[TokenClaims, Depends(require_auth())],
+    uow: UnitOfWorkDep,
+) -> OGFieldDetailView:
+    resource = await resource_actions.get(uow.session, id, licensed_sources(claims))
 
 
 @router.put("/{id}")
