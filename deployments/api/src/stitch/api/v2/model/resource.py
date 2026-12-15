@@ -36,14 +36,71 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
     with_loader_criteria,
+    DeclarativeBase,
 )
 
-from .base import Base
+"""
+all highest priority visible source_value ids for user id
+select
+  ap.resource_id
+  ap.source_value_id
+  row_number() over (
+    partition by ap.resource_id, ap.attribute_id
+    order by ap.priority asc
+  ) as rank
+from attribute_priorities ap on ap.source_value_id = sv.id
+join sources s on s.id = sv.source_id
+join user_visibilities uv on uv.visibility_id = s.vis_id
+where uv.user_id = :user_id and rank = 1;
+"""
+
+
+class Base(DeclarativeBase): ...
 
 
 class IntIdMixin:
     id: Mapped[int] = mapped_column(
         PORTABLE_BIGINT, primary_key=True, autoincrement=True
+    )
+
+
+class Visibility(IntIdMixin, Base):
+    __resource_name__: ClassVar[str] = "oil_gas_field"
+
+    @declared_attr.directive
+    @classmethod
+    def __tablename__(cls) -> str:
+        return f"stitch_{cls.__resource_name__}_resources"
+
+    visibility: Mapped[str] = mapped_column(String(128), nullable=False)
+
+
+_user_visibilities = Table(
+    "user_visibilities",
+    Base.metadata,
+    Column("user_id", ForeignKey("users.id"), primary_key=True),
+    Column("visibility_id", ForeignKey(Visibility.id), primary_key=True),
+)
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("sub", name="uq_users_sub"),)
+
+    user_id: Mapped[int] = mapped_column(name="id", primary_key=True)
+    sub: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    visibilities: Mapped[list[Visibility]] = relationship(
+        Visibility, secondary=_user_visibilities, lazy="selectin"
+    )
+
+    visible_sources: Mapped[list[OilGasFieldSource]] = relationship(
+        secondary=_user_visibilities,
+        primaryjoin=user_id == _user_visibilities.c.id,
+        viewonly=True,
+        lazy="selectin",
     )
 
 
@@ -91,7 +148,9 @@ class OilGasFieldSource(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     origin: Mapped[OGSISrcKey] = mapped_column(nullable=False)
-    visibility: Mapped[str] = mapped_column(String(100), nullable=False)
+    vis_id: Mapped[int] = mapped_column(
+        PORTABLE_BIGINT, ForeignKey(Visibility.id), nullable=False, default=1
+    )
 
     values: Mapped[list[OilGasFieldSourceValue]] = relationship(
         cascade="all, delete-orphan",
@@ -147,13 +206,13 @@ class OilGasFieldResource(Base):
     @declared_attr.directive
     @classmethod
     def __tablename__(cls) -> str:
-        return f"{cls.__resource_name__}_resources"
+        return f"stitch_{cls.__resource_name__}_resources"
 
     @declared_attr
     @classmethod
     def sources(cls) -> Mapped[list[OilGasFieldSource]]:
         rel = Table(
-            f"{cls.__resource_name__}_source_memberships",
+            f"stitch_{cls.__resource_name__}_source_memberships",
             cls.metadata,
             Column("resource_id", ForeignKey(cls.id), primary_key=True),
             Column("source_id", ForeignKey(OilGasFieldSource.id), primary_key=True),

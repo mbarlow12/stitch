@@ -1,0 +1,6 @@
+from typing import Protocol
+
+
+class Repository[Entity, TId](Protocol):
+    async def get(self, id: TId) -> Entity | None: ...
+    async def add(self, entity: Entity) -> None: ...
