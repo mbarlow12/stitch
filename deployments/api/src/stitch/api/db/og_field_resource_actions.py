@@ -82,7 +82,7 @@ async def query(
     session: AsyncSession,
     params: OGFieldQueryParams,
     licensed_sources: Collection[OGSISrcKey] | None = None,
-) -> tuple[list[OGFieldListItemView], int]:
+) -> tuple[list[OGFieldListItemView], int, dict[str, list[str]]]:
     if params.sort_by == "source":
         raise HTTPException(
             status_code=422,
@@ -97,7 +97,8 @@ async def query(
         total = (await session.scalar(count_stmt)) or 0
     with named_query("resources.list_page"):
         rows = (await session.execute(resource_state_page_query(params, mask))).all()
-    return [_state_row_to_list_item_view(row) for row in rows], total
+    options = await filter_options(session, params, licensed_sources)
+    return [_state_row_to_list_item_view(row) for row in rows], total, options
 
 
 def _state_row_to_list_item_view(row: Any) -> OGFieldListItemView:

@@ -59,11 +59,24 @@ class PaginationParams(BaseModel):
         return self.page_size
 
 
+class OGFieldFilterOptionsResponse(BaseModel):
+    basin: list[str]
+    country: list[str]
+    field_status: list[str]
+    primary_hydrocarbon_group: list[str]
+    region: list[str]
+    state_province: list[str]
+
+
+FILTER_OPTION_FIELDS: tuple[str, ...] = tuple(OGFieldFilterOptionsResponse.model_fields)
+
+
 class PaginatedResponse[T](BaseModel):
     items: list[T]
     total_count: int
     page: int
     page_size: int
+    filter_options: OGFieldFilterOptionsResponse
 
     @computed_field
     @property
@@ -114,18 +127,6 @@ class OGFieldSortParams(BaseModel):
 
 class OGFieldQueryParams(PaginationParams, OGFieldFilterParams, OGFieldSortParams):
     source: list[OGSISrcKey] = Field(default_factory=lambda: list(OGSI_SOURCE_DEFAULT))
-
-
-class OGFieldFilterOptionsResponse(BaseModel):
-    basin: list[str]
-    country: list[str]
-    field_status: list[str]
-    primary_hydrocarbon_group: list[str]
-    region: list[str]
-    state_province: list[str]
-
-
-FILTER_OPTION_FIELDS: tuple[str, ...] = tuple(OGFieldFilterOptionsResponse.model_fields)
 
 
 class MergeCandidateStatus(StrEnum):
