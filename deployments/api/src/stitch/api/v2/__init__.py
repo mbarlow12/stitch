@@ -15,6 +15,7 @@ from stitch.api.db.errors import (
 )
 
 from .routers import og_field_merge_router, og_field_router, og_field_source_router
+from .routers._util import error_response
 
 _ERROR_STATUS: dict[type[Exception], int] = {
     InvalidActionError: HTTP_400_BAD_REQUEST,
@@ -43,7 +44,12 @@ async def _db_unavailable_handler(
 def create_v2_app() -> FastAPI:
     application = FastAPI(title="Stitch API", version="2")
     router = APIRouter(
-        prefix="/oil-gas-fields", responses={404: {"description": "Not found"}}
+        prefix="/oil-gas-fields",
+        responses={
+            401: error_response("Missing or invalid bearer token."),
+            403: error_response("Insufficient permissions or source access."),
+            503: error_response("Database unavailable."),
+        },
     )
     router.include_router(og_field_source_router, prefix="/sources")
     router.include_router(og_field_merge_router, prefix="/merges")

@@ -22,13 +22,14 @@ from stitch.api.v2.entities import (
     MergeListItem,
     MergeSuggestions,
     ResourceDetail,
+    ResourcePaginatedResponse,
     ResourceSources,
-    SearchPage,
     SourceAdditions,
+    SourcePaginatedResponse,
 )
 from stitch.api.v2.ogsi.visibility import Visibility
 from stitch.api.v2.typings import AuthenticatedUser
-from stitch.ogsi.model import OGFieldListItemView, OGFieldSource, OGFieldSourceView
+from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
 
 
 class SQLAlchemyResourceRepository:
@@ -47,10 +48,10 @@ class SQLAlchemyResourceRepository:
 
     async def query(
         self, params: OGFieldResourceQueryParams, visibility: frozenset[Visibility]
-    ) -> SearchPage[OGFieldListItemView]:
+    ) -> ResourcePaginatedResponse:
         items, total = await resources.query(self._session, params, visibility)
         options = await resources.filter_options(self._session, params, visibility)
-        return SearchPage(
+        return ResourcePaginatedResponse(
             items=items,
             total_count=total,
             page=params.page,
@@ -123,11 +124,11 @@ class SQLAlchemySourceRepository:
 
     async def query(
         self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
-    ) -> SearchPage[OGFieldSourceView]:
+    ) -> SourcePaginatedResponse:
         items, total, options = await sources.search_sources(
             self._session, params, visibility
         )
-        return SearchPage(
+        return SourcePaginatedResponse(
             items=[
                 OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(item) for item in items
             ],

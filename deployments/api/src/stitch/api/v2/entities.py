@@ -14,6 +14,7 @@ from stitch.api.entities import (
 )
 from stitch.ogsi.model import (
     OGFieldDetailView,
+    OGFieldListItemView,
     OGFieldName,
     OGFieldSource,
     OGFieldSourceValueView,
@@ -21,8 +22,20 @@ from stitch.ogsi.model import (
 )
 
 
-class SearchPage[T](PaginatedResponse[T]):
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+class V2PaginatedResponse[T](PaginatedResponse[T]):
     filter_options: OGFieldFilterOptionsResponse
+
+
+class ResourcePaginatedResponse(V2PaginatedResponse[OGFieldListItemView]):
+    pass
+
+
+class SourcePaginatedResponse(V2PaginatedResponse[OGFieldSourceView]):
+    pass
 
 
 class SourceAdditions(BaseModel, extra="forbid"):

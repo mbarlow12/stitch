@@ -14,8 +14,8 @@ from stitch.api.v2.entities import (
     MergeList,
     RelatedMergeCreate,
     ResourceDetail,
+    ResourcePaginatedResponse,
     ResourceSources,
-    SearchPage,
     SourceAdditions,
 )
 from stitch.api.v2.ogsi.visibility import SOURCE_READ_PERMISSIONS, visible_values
@@ -35,16 +35,21 @@ from stitch.core.llm import (
     ModelOutputError,
     suggest_missing_field_values,
 )
-from stitch.ogsi.model import OGFieldListItemView
 
-from ._util import Proposer, Reader
+from ._util import Proposer, Reader, error_response
 
 router = APIRouter(tags=["oil-gas-fields"])
 
 ResourceReader = Annotated[TokenClaims, Depends(require_auth(RESOURCE_READ))]
 
 
-@router.post("/")
+@router.post(
+    "/",
+    responses={
+        400: error_response("Invalid source additions or no eligible pending merge."),
+        404: error_response("A constituent resource or visible source was not found."),
+    },
+)
 async def create_resource(
     request: SourceAdditions | MergeApproval,
     user: Annotated[AuthenticatedUser, Depends(require_user())],
@@ -64,18 +69,34 @@ async def query_resources(
     persistence: PersistenceDep,
     claims: ResourceReader,
     params: Annotated[OGFieldResourceQueryParams, Query()],
-) -> SearchPage[OGFieldListItemView]:
+) -> ResourcePaginatedResponse:
     return await persistence.resources.query(params, visible_values(claims))
 
 
-@router.get("/{id}")
+@router.get(
+    "/{id}",
+    responses={
+        400: error_response("The resource has no resolved view."),
+        404: error_response(
+            "Resource not found or its current ID could not be resolved."
+        ),
+    },
+)
 async def get_resource(
     id: int, claims: ResourceReader, persistence: PersistenceDep
 ) -> ResourceDetail:
     return await persistence.resources.get(id, visible_values(claims))
 
 
-@router.patch("/{id}")
+@router.patch(
+    "/{id}",
+    responses={
+        400: error_response(
+            "Invalid source additions, field priority order, or resource state."
+        ),
+        404: error_response("Resource or visible source not found."),
+    },
+)
 async def update_resource(
     id: int,
     request: SourceAdditions | FieldPriority,
@@ -99,7 +120,13 @@ async def get_resource_merges(
     return await persistence.merges.list(visible_values(claims), id)
 
 
-@router.post("/{id}/merges")
+@router.post(
+    "/{id}/merges",
+    responses={
+        400: error_response("Invalid or duplicate merge group."),
+        404: error_response("A constituent resource was not found."),
+    },
+)
 async def create_resource_merge(
     id: int, request: RelatedMergeCreate, user: Proposer, persistence: PersistenceDep
 ) -> Merge:
@@ -107,7 +134,21 @@ async def create_resource_merge(
     return await persistence.merges.create(user, group)
 
 
-@router.get("/{id}/suggest")
+@router.get(
+    "/{id}/suggest",
+    responses={
+        400: error_response("The resource has no resolved view."),
+        404: error_response(
+            "Resource not found or its current ID could not be resolved."
+        ),
+        502: error_response(
+            "The suggestion provider failed or returned invalid output."
+        ),
+        503: error_response(
+            "Database unavailable or suggestion service not configured."
+        ),
+    },
+)
 async def get_attribute_suggestions(
     id: int,
     persistence: PersistenceDep,
@@ -131,14 +172,28 @@ async def get_attribute_suggestions(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.get("/{id}/sources")
+@router.get(
+    "/{id}/sources",
+    responses={
+        400: error_response("The resource has no resolved view."),
+        404: error_response(
+            "Resource not found or its current ID could not be resolved."
+        ),
+    },
+)
 async def get_resource_sources(
     id: int, claims: ResourceReader, persistence: PersistenceDep
 ) -> ResourceSources:
     return await persistence.resources.get_sources(id, visible_values(claims))
 
 
-@router.post("/{id}/sources")
+@router.post(
+    "/{id}/sources",
+    responses={
+        400: error_response("Invalid source additions or resource state."),
+        404: error_response("Resource or visible source not found."),
+    },
+)
 async def attach_sources(
     id: int,
     request: SourceAdditions,

@@ -3,12 +3,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from stitch.api.entities import OGFieldQueryParams
 from stitch.api.v2.auth import require_auth, require_user
-from stitch.api.v2.entities import SearchPage
+from stitch.api.v2.entities import SourcePaginatedResponse
 from stitch.api.v2.ogsi.visibility import visible_values
 from stitch.api.v2.permissions import SOURCE_READ_ANY, SOURCE_WRITE
 from stitch.api.v2.persistence import PersistenceDep
 from stitch.api.v2.typings import AuthenticatedUser, TokenClaims
 from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
+
+from ._util import error_response
 
 router = APIRouter(tags=["sources"])
 
@@ -29,11 +31,14 @@ async def query_sources(
     persistence: PersistenceDep,
     claims: SourceReader,
     params: Annotated[OGFieldQueryParams, Query()],
-) -> SearchPage[OGFieldSourceView]:
+) -> SourcePaginatedResponse:
     return await persistence.sources.query(params, visible_values(claims))
 
 
-@router.get("/{id}")
+@router.get(
+    "/{id}",
+    responses={404: error_response("Source not found or not visible to the caller.")},
+)
 async def get_source_by_id(
     id: int,
     persistence: PersistenceDep,

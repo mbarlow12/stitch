@@ -15,13 +15,14 @@ from stitch.api.v2.entities import (
     MergeList,
     MergeSuggestions,
     ResourceDetail,
+    ResourcePaginatedResponse,
     ResourceSources,
-    SearchPage,
     SourceAdditions,
+    SourcePaginatedResponse,
 )
 from stitch.api.v2.ogsi.visibility import Visibility
 from stitch.api.v2.typings import AuthenticatedUser
-from stitch.ogsi.model import OGFieldListItemView, OGFieldSource, OGFieldSourceView
+from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
 
 
 class ResourceRepository(Protocol):
@@ -30,7 +31,7 @@ class ResourceRepository(Protocol):
     ) -> ResourceDetail: ...
     async def query(
         self, params: OGFieldResourceQueryParams, visibility: frozenset[Visibility]
-    ) -> SearchPage[OGFieldListItemView]: ...
+    ) -> ResourcePaginatedResponse: ...
     async def create(
         self,
         user: AuthenticatedUser,
@@ -65,7 +66,7 @@ class SourceRepository(Protocol):
     ) -> OGFieldSourceView: ...
     async def query(
         self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
-    ) -> SearchPage[OGFieldSourceView]: ...
+    ) -> SourcePaginatedResponse: ...
     async def get(
         self,
         id: int,
