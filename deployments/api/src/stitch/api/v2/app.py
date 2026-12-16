@@ -32,7 +32,7 @@ _base_router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 _base_router.include_router(og_field_source_router, prefix="/sources")
-_base_router.include_router(og_field_merge_router)
+_base_router.include_router(og_field_merge_router, prefix="/merges")
 _base_router.include_router(og_field_router)
 
 app.include_router(_base_router)

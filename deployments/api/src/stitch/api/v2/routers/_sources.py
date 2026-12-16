@@ -13,7 +13,7 @@ from stitch.api.v2.permissions import SOURCE_READ_ANY, SOURCE_WRITE
 from stitch.api.v2.typings import AuthenticatedUser, TokenClaims
 from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
 
-router = APIRouter(tags=["oil_gas_fields_sources"])
+router = APIRouter(tags=["sources"])
 
 SourceReader = Annotated[TokenClaims, Depends(require_auth(SOURCE_READ_ANY))]
 

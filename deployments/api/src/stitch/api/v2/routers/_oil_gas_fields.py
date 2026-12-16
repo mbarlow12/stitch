@@ -19,6 +19,10 @@ from stitch.api.v2.entities import (
     ResourceSources,
     SearchPage,
     SourceAdditions,
+    MergeList,
+    RelatedMergeCreate,
+    Merge,
+    MergeCreate,
 )
 from stitch.api.v2.ogsi.visibility import SOURCE_READ_PERMISSIONS, visible_values
 from stitch.api.v2.permissions import (
@@ -36,6 +40,8 @@ from stitch.core.llm import (
     ModelOutputError,
 )
 from stitch.ogsi.model import OGFieldListItemView
+from ._merges import create_merge
+from ._util import _list_merges, Reader, Proposer
 
 router = APIRouter(tags=["oil-gas-fields"])
 
@@ -123,6 +129,19 @@ async def update_resource(
             uow.session, user, request.source_data, visibility, id
         )
     return await get_resource(id, user.claims, uow)
+
+
+@router.get("/{id}/merges")
+async def get_resource_merges(id: int, claims: Reader, uow: UnitOfWorkDep) -> MergeList:
+    return await _list_merges(claims, uow, id)
+
+
+@router.post("/{id}/merges")
+async def create_resource_merge(
+    id: int, request: RelatedMergeCreate, user: Proposer, uow: UnitOfWorkDep
+) -> Merge:
+    group = MergeCreate(resource_ids=[id, *request.resource_ids])
+    return await create_merge(group, user, uow)
 
 
 @router.get("/{id}/suggest")
