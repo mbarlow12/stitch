@@ -16,11 +16,11 @@ from stitch.api.db.model import (
 from stitch.api.entities import MergeCandidateStatus
 
 
-def _root(parent: dict[int, int], rid: int) -> int:
-    while parent[rid] != rid:
-        parent[rid] = parent[parent[rid]]
-        rid = parent[rid]
-    return rid
+def _root(parent: dict[int, int], resource_id: int) -> int:
+    while parent[resource_id] != resource_id:
+        parent[resource_id] = parent[parent[resource_id]]
+        resource_id = parent[resource_id]
+    return resource_id
 
 
 async def match(

@@ -14,6 +14,7 @@ from stitch.api.entities import (
 )
 from stitch.api.db.errors import InvalidActionError, ResourceNotFoundError
 from stitch.api.db import merge_candidate_actions as mca
+from stitch.api.db.read_model.permissions import PUBLIC_SOURCES
 from stitch.ogsi.model.og_field import OilGasFieldBase
 
 from datetime import datetime, timezone
@@ -52,8 +53,10 @@ class FakeMergedResource:
 class FakeSession:
     scalar_result: object | None = None
     scalars_result: list[object] = field(default_factory=list)
+    execute_rows: list[tuple] = field(default_factory=list)
     added: list[object] = field(default_factory=list)
     added_all: list[object] = field(default_factory=list)
+    deleted: list[object] = field(default_factory=list)
     flush_calls: int = 0
     refresh_calls: list[tuple[object, object | None]] = field(default_factory=list)
 
@@ -63,11 +66,17 @@ class FakeSession:
     async def scalars(self, _stmt):
         return SimpleNamespace(all=lambda: list(self.scalars_result))
 
+    async def execute(self, _stmt):
+        return SimpleNamespace(all=lambda: list(self.execute_rows))
+
     def add(self, obj):
         self.added.append(obj)
 
     def add_all(self, objs):
         self.added_all.extend(list(objs))
+
+    async def delete(self, obj):
+        self.deleted.append(obj)
 
     async def flush(self):
         self.flush_calls += 1
@@ -110,27 +119,6 @@ def test_candidate_to_view_sorts_items_by_position():
     assert view.resource_ids == [18, 19]
     assert view.status == MergeCandidateStatus.PENDING
     assert view.id == 1
-
-
-@pytest.mark.anyio
-async def test_list_merge_candidates_returns_views_in_query_order():
-    first = FakeCandidate(
-        id=2,
-        status=MergeCandidateStatus.PENDING,
-        items=[FakeItem(18, 0), FakeItem(19, 1)],
-    )
-    second = FakeCandidate(
-        id=1,
-        status=MergeCandidateStatus.DENIED,
-        items=[FakeItem(20, 0), FakeItem(21, 1)],
-    )
-    session = FakeSession(scalars_result=[first, second])
-
-    views = await mca.list_merge_candidates(session)
-
-    assert [view.id for view in views] == [2, 1]
-    assert views[0].resource_ids == [18, 19]
-    assert views[1].status == MergeCandidateStatus.DENIED
 
 
 @pytest.mark.anyio
@@ -299,6 +287,124 @@ async def test_approve_merge_candidate_applies_merge_and_updates_candidate(
 
 
 @pytest.mark.anyio
+async def test_reroute_rewrites_pending_candidate_items_and_fingerprint(user):
+    # Approving A(18)+B(19) -> D(31) must repoint pending A(18)+C(20) to D+C.
+    other = FakeCandidate(
+        id=5,
+        status=MergeCandidateStatus.PENDING,
+        items=[FakeItem(18, 0), FakeItem(20, 1)],
+        fingerprint="18:20",
+    )
+    session = FakeSession(scalars_result=[other])
+
+    await mca._reroute_pending_candidates(
+        session=session,
+        user=user,
+        merged_away_ids=[18, 19],
+        new_id=31,
+    )
+
+    assert [(i.resource_id, i.position) for i in other.items] == [(31, 0), (20, 1)]
+    assert other.fingerprint == "20:31"
+    assert other.last_updated_by_id == user.id
+    assert session.deleted == []
+
+
+@pytest.mark.anyio
+async def test_reroute_dedupes_when_candidate_holds_multiple_merged_ids(user):
+    # A 3-way A(18)+B(19)+C(20): approving A+B -> D(31) collapses both A and B to
+    # D, so the duplicate item is dropped and the candidate becomes D+C.
+    other = FakeCandidate(
+        id=5,
+        status=MergeCandidateStatus.PENDING,
+        items=[FakeItem(18, 0), FakeItem(19, 1), FakeItem(20, 2)],
+        fingerprint="18:19:20",
+    )
+    session = FakeSession(scalars_result=[other])
+
+    await mca._reroute_pending_candidates(
+        session=session,
+        user=user,
+        merged_away_ids=[18, 19],
+        new_id=31,
+    )
+
+    # The second merged-away member (position 1) is the dropped duplicate; it is
+    # removed from the collection (delete-orphan), not deleted through the session.
+    assert [(i.resource_id, i.position) for i in other.items] == [(31, 0), (20, 2)]
+    assert session.deleted == []
+    assert other.fingerprint == "20:31"
+
+
+@pytest.mark.anyio
+async def test_reroute_drops_candidate_that_collapses_below_two_members(user):
+    # Approving A(18)+B(19)+C(20) -> D(31) fully subsumes a pending A(18)+B(19):
+    # it would collapse to just [31], which can never be approved, so it is
+    # deleted rather than left as a dead end.
+    subset = FakeCandidate(
+        id=5,
+        status=MergeCandidateStatus.PENDING,
+        items=[FakeItem(18, 0), FakeItem(19, 1)],
+        fingerprint="18:19",
+    )
+    session = FakeSession(scalars_result=[subset])
+
+    await mca._reroute_pending_candidates(
+        session=session,
+        user=user,
+        merged_away_ids=[18, 19, 20],
+        new_id=31,
+    )
+
+    assert session.deleted == [subset]
+    assert subset.fingerprint == "18:19"  # untouched; row is being deleted
+
+
+@pytest.mark.anyio
+async def test_reroute_drops_duplicate_candidate_on_fingerprint_collision(user):
+    # A(18)+C(20) and B(19)+C(20) both collapse to D(31)+C(20). The lower-id
+    # candidate survives; the second is now the identical proposal and is deleted.
+    ac = FakeCandidate(
+        id=5,
+        status=MergeCandidateStatus.PENDING,
+        items=[FakeItem(18, 0), FakeItem(20, 1)],
+        fingerprint="18:20",
+    )
+    bc = FakeCandidate(
+        id=6,
+        status=MergeCandidateStatus.PENDING,
+        items=[FakeItem(19, 0), FakeItem(20, 1)],
+        fingerprint="19:20",
+    )
+    session = FakeSession(scalars_result=[ac, bc])
+
+    await mca._reroute_pending_candidates(
+        session=session,
+        user=user,
+        merged_away_ids=[18, 19],
+        new_id=31,
+    )
+
+    assert session.deleted == [bc]
+    assert ac.fingerprint == "20:31"
+    assert [i.resource_id for i in ac.items] == [31, 20]
+
+
+@pytest.mark.anyio
+async def test_reroute_is_noop_without_overlapping_candidates(user):
+    session = FakeSession(scalars_result=[])
+
+    await mca._reroute_pending_candidates(
+        session=session,
+        user=user,
+        merged_away_ids=[18, 19],
+        new_id=31,
+    )
+
+    assert session.deleted == []
+
+
+@pytest.mark.anyio
 async def test_deny_merge_candidate_rejects_non_pending(user):
     candidate = FakeCandidate(
         id=9,
@@ -418,6 +524,7 @@ def test_build_comparison_keeps_present_values_and_matches_equal():
 
 @pytest.mark.anyio
 async def test_get_merge_candidate_returns_detail_view_in_item_order(monkeypatch):
+    licensed_sources = sorted(PUBLIC_SOURCES)
     candidate = FakeCandidate(
         id=1,
         status=MergeCandidateStatus.PENDING,
@@ -434,11 +541,12 @@ async def test_get_merge_candidate_returns_detail_view_in_item_order(monkeypatch
     async def fake_coalesce(session_arg, resource_ids, licensed):
         # ordered by item position
         assert resource_ids == [18, 19]
-        assert licensed == ["gem"]
+        assert licensed == licensed_sources
         return {
             rid: SimpleNamespace(
                 source_data=[SimpleNamespace(source="rmi", id=rid, name=f"name-{rid}")],
                 view=OilGasFieldBase(name=f"name-{rid}", country="USA"),
+                provenance={"name": (f"name-{rid}", "rmi", rid)},
             )
             for rid in resource_ids
         }
@@ -450,12 +558,16 @@ async def test_get_merge_candidate_returns_detail_view_in_item_order(monkeypatch
     monkeypatch.setattr(mca, "coalesce_resources_with_sources", fake_coalesce)
     monkeypatch.setattr(mca, "_default_source_priority", fake_default_priority)
 
+    session = AsyncMock()
+    # The name comes from one SQL query (covered by the integration tests).
+    session.scalar.return_value = "name-18"
     view = await mca.get_merge_candidate(
-        AsyncMock(), candidate_id=1, licensed_sources=["gem"]
+        session, candidate_id=1, licensed_sources=licensed_sources
     )
 
     assert isinstance(view, MergeCandidateDetailView)
     assert view.resource_ids == [18, 19]
+    assert view.name == "name-18"
     # resources detail objects are gone; compare carries the per-source values
     assert not hasattr(view, "resources")
     assert [c.field for c in view.compare] == list(OilGasFieldBase.model_fields)
@@ -470,7 +582,7 @@ async def test_get_merge_candidate_returns_detail_view_in_item_order(monkeypatch
 @pytest.mark.anyio
 async def test_get_merge_candidate_after_merge_yields_empty_compare(monkeypatch):
     # Live behavior for an APPROVED candidate: originals are repointed with
-    # memberships INACTIVE, so coalesce_resources returns null-shell views with
+    # memberships INACTIVE, so the coalescer returns null-shell views with
     # no surviving source data.
     candidate = FakeCandidate(
         id=2,
@@ -485,7 +597,9 @@ async def test_get_merge_candidate_after_merge_yields_empty_compare(monkeypatch)
     async def fake_coalesce(session_arg, resource_ids, licensed):
         return {
             rid: SimpleNamespace(
-                source_data=[], view=OilGasFieldBase(name=None, country=None)
+                source_data=[],
+                view=OilGasFieldBase(name=None, country=None),
+                provenance={"name": None},
             )
             for rid in resource_ids
         }
@@ -497,9 +611,12 @@ async def test_get_merge_candidate_after_merge_yields_empty_compare(monkeypatch)
     monkeypatch.setattr(mca, "coalesce_resources_with_sources", fake_coalesce)
     monkeypatch.setattr(mca, "_default_source_priority", fake_default_priority)
 
-    view = await mca.get_merge_candidate(AsyncMock(), candidate_id=2)
+    session = AsyncMock()
+    session.scalar.return_value = "Merged"
+    view = await mca.get_merge_candidate(session, candidate_id=2)
 
     assert view.merged_resource_id == 31
+    assert view.name == "Merged"
     # every resource is null on every field -> they all agree (match), no values
     assert all(c.status == "match" for c in view.compare)
     assert all(c.values == [] for c in view.compare)

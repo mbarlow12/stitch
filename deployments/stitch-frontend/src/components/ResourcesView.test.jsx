@@ -1,12 +1,19 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, within, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { screen, within, fireEvent, act } from "@testing-library/react";
 import { useNavigate } from "react-router";
 import { renderWithQueryClient } from "../test/utils";
 import ResourcesView from "./ResourcesView";
-import { useResourceFilterOptions, useResources } from "../hooks/useResources";
+import {
+  useCreateMergeCandidate,
+  useResourceFilterOptions,
+  useResources,
+} from "../hooks/useResources";
+import { useHasPermission } from "../hooks/usePermissions";
 import { DEFAULT_PAGE_SIZE, DEFAULT_PAGE } from "../queries/resources";
+import { DEFAULT_DEBOUNCE_MS } from "../hooks/useDebouncedValue";
 
 vi.mock("../hooks/useResources");
+vi.mock("../hooks/usePermissions");
 
 const mockItems = [
   {
@@ -68,6 +75,8 @@ const defaultHookReturn = {
 };
 
 beforeEach(() => {
+  // ResourcesView debounces the list query; tests call settle() to let it fire.
+  vi.useFakeTimers();
   vi.mocked(useResources).mockReturnValue({
     ...defaultHookReturn,
     refetch: vi.fn(),
@@ -85,12 +94,31 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+  // The chosen page size is remembered for the session.
+  window.sessionStorage.clear();
+});
+
+// Advances past the list query's debounce window so the latest view state
+// reaches useResources.
+function settle() {
+  act(() => vi.advanceTimersByTime(DEFAULT_DEBOUNCE_MS));
+}
+
 // Mirrors ResourceDetailPage's "← Back" (navigate(-1)). Rendered as a sibling of
 // <ResourcesView /> so it shares the router. window.history.back() does not
 // drive MemoryRouter, so this is the way to exercise browser Back in jsdom.
 function BackButton() {
   const navigate = useNavigate();
   return <button onClick={() => navigate(-1)}>test-back</button>;
+}
+
+// Mirrors the header's "Resources" tab and the logotype: both link to a bare
+// "/", which carries none of the list's URL state.
+function ResourcesTabButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate("/")}>test-resources-tab</button>;
 }
 
 describe("ResourcesView", () => {
@@ -393,10 +421,52 @@ describe("ResourcesView", () => {
       fireEvent.change(screen.getByLabelText("Per page:"), {
         target: { value: "25" },
       });
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ page: DEFAULT_PAGE, page_size: 25 }),
+      );
+    });
+
+    it("keeps the chosen page size when returning via the Resources tab", () => {
+      vi.mocked(useResources).mockReturnValue({
+        ...defaultHookReturn,
+        data: { ...mockResourceData, total_pages: 3, total_count: 150 },
+      });
+
+      renderWithQueryClient(
+        <>
+          <ResourcesView endpoint={ENDPOINT} />
+          <ResourcesTabButton />
+        </>,
+        { initialEntries: ["/?country=NOR"] },
+      );
+
+      fireEvent.change(screen.getByLabelText("Per page:"), {
+        target: { value: "50" },
+      });
+      settle();
+      fireEvent.click(screen.getByText("test-resources-tab"));
+      settle();
+
+      // The tab still clears the view (filters), but the page size stays.
+      expect(screen.getByLabelText("Per page:")).toHaveValue("50");
+      expect(useResources).toHaveBeenLastCalledWith(
+        ENDPOINT,
+        expect.objectContaining({
+          page: DEFAULT_PAGE,
+          page_size: 50,
+          filters: expect.objectContaining({ country: [] }),
+        }),
+      );
+    });
+
+    it("uses the default page size on a first visit", () => {
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      expect(useResources).toHaveBeenLastCalledWith(
+        ENDPOINT,
+        expect.objectContaining({ page_size: DEFAULT_PAGE_SIZE }),
       );
     });
   });
@@ -413,7 +483,7 @@ describe("ResourcesView", () => {
       // scope to the table to avoid matching the FilterBar's Basin dropdown button
       const table = screen.getByRole("table");
       fireEvent.click(within(table).getByRole("button", { name: /^basin/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ sort_by: "basin", sort_order: "asc" }),
@@ -431,7 +501,7 @@ describe("ResourcesView", () => {
       const table = screen.getByRole("table");
       fireEvent.click(within(table).getByRole("button", { name: /^basin/i }));
       fireEvent.click(within(table).getByRole("button", { name: /^basin/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ sort_by: "basin", sort_order: "desc" }),
@@ -448,7 +518,7 @@ describe("ResourcesView", () => {
 
       const table = screen.getByRole("table");
       fireEvent.click(within(table).getByRole("button", { name: /^country/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ sort_by: "country", sort_order: "asc" }),
@@ -491,7 +561,27 @@ describe("ResourcesView", () => {
       renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
 
       expect(useResourceFilterOptions).toHaveBeenCalledTimes(1);
-      expect(useResourceFilterOptions).toHaveBeenCalledWith(ENDPOINT);
+      expect(useResourceFilterOptions).toHaveBeenCalledWith(
+        ENDPOINT,
+        expect.objectContaining({ filters: expect.any(Object) }),
+      );
+    });
+
+    it("sends the active filters and search to the options query", () => {
+      vi.mocked(useResources).mockReturnValue({
+        ...defaultHookReturn,
+        data: mockResourceData,
+      });
+
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />, {
+        initialEntries: ["/?country=NOR&q=ghawar"],
+      });
+
+      expect(useResourceFilterOptions).toHaveBeenCalledTimes(1);
+      expect(useResourceFilterOptions).toHaveBeenLastCalledWith(ENDPOINT, {
+        filters: expect.objectContaining({ country: ["NOR"] }),
+        q: "ghawar",
+      });
     });
 
     it("shows country options as conventional names but filters by the code", () => {
@@ -514,6 +604,7 @@ describe("ResourcesView", () => {
       fireEvent.click(option);
 
       // ...but the value sent to the API is the alpha-3 code.
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({
@@ -554,6 +645,54 @@ describe("ResourcesView", () => {
       expect(labels).toEqual(["China", "Denmark", "Germany"]);
     });
 
+    it.each([
+      ["Country", true],
+      ["Region", true],
+      ["State/Province", true],
+      ["Basin", true],
+      ["Field status", false],
+      ["Primary hydrocarbon group", false],
+    ])("gives the %s filter a search box: %s", (filterLabel, hasSearch) => {
+      // Only the long, open-ended lists get one; short fixed lists don't.
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      const filterBar = screen.getByTestId("filter-bar");
+      fireEvent.click(
+        within(filterBar).getByRole("button", {
+          name: new RegExp(`^${filterLabel.replace("/", "\\/")}`, "i"),
+        }),
+      );
+
+      const search = within(filterBar).queryByRole("searchbox", {
+        name: `Search ${filterLabel}`,
+      });
+      if (hasSearch) {
+        expect(search).toBeInTheDocument();
+      } else {
+        expect(search).not.toBeInTheDocument();
+      }
+    });
+
+    it("filters the Country options by name as the user types", () => {
+      // The default filter options offer NOR and SAU; the search matches
+      // the names users see, not the codes.
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      const filterBar = screen.getByTestId("filter-bar");
+      fireEvent.click(
+        within(filterBar).getByRole("button", { name: /^country/i }),
+      );
+      fireEvent.change(
+        within(filterBar).getByRole("searchbox", { name: "Search Country" }),
+        { target: { value: "nor" } },
+      );
+
+      const labels = within(filterBar)
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.closest("label").textContent.trim());
+      expect(labels).toEqual(["Norway"]);
+    });
+
     it("passes active filters to useResources", () => {
       vi.mocked(useResources).mockReturnValue({
         ...defaultHookReturn,
@@ -569,7 +708,7 @@ describe("ResourcesView", () => {
         }),
       );
       fireEvent.click(screen.getByRole("checkbox", { name: /middle east/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({
@@ -593,7 +732,7 @@ describe("ResourcesView", () => {
       );
       fireEvent.click(screen.getByRole("checkbox", { name: /middle east/i }));
       fireEvent.click(screen.getByRole("button", { name: /clear all/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({
@@ -637,7 +776,7 @@ describe("ResourcesView", () => {
         },
       );
       fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ q: "ghawar" }),
@@ -652,7 +791,7 @@ describe("ResourcesView", () => {
       });
       fireEvent.change(input, { target: { value: "ghawar" } });
       fireEvent.submit(input.closest("form"));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ q: "ghawar" }),
@@ -667,7 +806,7 @@ describe("ResourcesView", () => {
         { target: { value: "  ghawar  " } },
       );
       fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ q: "ghawar" }),
@@ -690,7 +829,7 @@ describe("ResourcesView", () => {
         },
       );
       fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({
@@ -729,14 +868,14 @@ describe("ResourcesView", () => {
       });
       fireEvent.change(input, { target: { value: "ghawar" } });
       fireEvent.click(screen.getByRole("button", { name: /^search$/i }));
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ q: "ghawar" }),
       );
 
       fireEvent.change(input, { target: { value: "" } });
-
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ q: undefined }),
@@ -776,10 +915,236 @@ describe("ResourcesView", () => {
       fireEvent.click(screen.getByRole("button", { name: /clear search/i }));
 
       expect(input).toHaveValue("");
+      settle();
       expect(useResources).toHaveBeenLastCalledWith(
         ENDPOINT,
         expect.objectContaining({ q: undefined }),
       );
+    });
+  });
+
+  describe("debouncing", () => {
+    it("waits for clicks to settle before querying, then queries once with the final state", () => {
+      vi.mocked(useResources).mockReturnValue({
+        ...defaultHookReturn,
+        data: mockResourceData,
+      });
+
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+      vi.mocked(useResources).mockClear();
+
+      const table = screen.getByRole("table");
+      fireEvent.click(within(table).getByRole("button", { name: /^basin/i }));
+      fireEvent.click(
+        within(screen.getByTestId("filter-bar")).getByRole("button", {
+          name: /region/i,
+        }),
+      );
+      fireEvent.click(screen.getByRole("checkbox", { name: /middle east/i }));
+
+      const changedCalls = () =>
+        vi
+          .mocked(useResources)
+          .mock.calls.filter(
+            ([, params]) =>
+              params.sort_by !== undefined || params.filters.region?.length > 0,
+          );
+
+      // The controls update immediately, but no query has changed yet.
+      expect(screen.getByText("Sort: Basin ascending")).toBeInTheDocument();
+      expect(changedCalls()).toHaveLength(0);
+
+      act(() => vi.advanceTimersByTime(DEFAULT_DEBOUNCE_MS - 1));
+      expect(changedCalls()).toHaveLength(0);
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(useResources).toHaveBeenLastCalledWith(
+        ENDPOINT,
+        expect.objectContaining({
+          sort_by: "basin",
+          sort_order: "asc",
+          filters: expect.objectContaining({ region: ["Middle East"] }),
+        }),
+      );
+      // Only one distinct query: the settled state, never an intermediate one.
+      const distinctParams = new Set(
+        changedCalls().map(([, params]) => JSON.stringify(params)),
+      );
+      expect(distinctParams.size).toBe(1);
+    });
+
+    it("does not mark the table busy while waiting for clicks to settle", () => {
+      // Waiting is not loading: if the settled query is cached, its rows swap
+      // in instantly, so a busy state here would only flash for 300ms.
+      vi.mocked(useResources).mockReturnValue({
+        ...defaultHookReturn,
+        data: mockResourceData,
+      });
+
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+      const table = screen.getByRole("table");
+
+      fireEvent.click(within(table).getByRole("button", { name: /^basin/i }));
+
+      expect(screen.getByRole("table")).not.toHaveAttribute("aria-busy");
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("proposing a merge", () => {
+    let mutation;
+
+    beforeEach(() => {
+      vi.mocked(useHasPermission).mockReturnValue(true);
+      mutation = {
+        mutate: vi.fn(),
+        reset: vi.fn(),
+        isPending: false,
+        isSuccess: false,
+        error: null,
+      };
+      vi.mocked(useCreateMergeCandidate).mockImplementation(() => mutation);
+      vi.mocked(useResources).mockReturnValue({
+        ...defaultHookReturn,
+        data: mockResourceData,
+      });
+    });
+
+    function selectBoth() {
+      fireEvent.click(screen.getByLabelText("Select Burgan Field for merge"));
+      fireEvent.click(screen.getByLabelText("Select Ghawar Field for merge"));
+    }
+
+    it("hides the selection boxes without permission", () => {
+      vi.mocked(useHasPermission).mockReturnValue(false);
+
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      expect(
+        screen.queryByLabelText("Select Burgan Field for merge"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the merge bar only once a field is picked", () => {
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      expect(
+        screen.queryByRole("region", { name: "Merge selection" }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByLabelText("Select Burgan Field for merge"));
+
+      const bar = screen.getByRole("region", { name: "Merge selection" });
+      expect(within(bar).getByText("Burgan Field")).toBeInTheDocument();
+      expect(within(bar).getByText("· Norway")).toBeInTheDocument();
+      expect(within(bar).getByText("Pick one more field")).toBeInTheDocument();
+      expect(
+        within(bar).getByRole("button", { name: "Propose merge" }),
+      ).toBeDisabled();
+    });
+
+    it("blocks a third pick until one is removed", () => {
+      vi.mocked(useResources).mockReturnValue({
+        ...defaultHookReturn,
+        data: {
+          ...mockResourceData,
+          items: [
+            ...mockItems,
+            { id: 3, data: { name: "Prudhoe Bay" }, provenance: {} },
+          ],
+        },
+      });
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      selectBoth();
+      expect(
+        screen.getByLabelText("Select Prudhoe Bay for merge"),
+      ).toBeDisabled();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove Burgan Field from merge" }),
+      );
+      expect(
+        screen.getByLabelText("Select Prudhoe Bay for merge"),
+      ).not.toBeDisabled();
+    });
+
+    it("keeps the selection when leaving the list and coming back", () => {
+      const { unmount } = renderWithQueryClient(
+        <ResourcesView endpoint={ENDPOINT} />,
+      );
+      fireEvent.click(screen.getByLabelText("Select Burgan Field for merge"));
+      unmount();
+
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+
+      expect(
+        screen.getByLabelText("Select Burgan Field for merge"),
+      ).toBeChecked();
+      expect(
+        within(
+          screen.getByRole("region", { name: "Merge selection" }),
+        ).getByText("Burgan Field"),
+      ).toBeInTheDocument();
+    });
+
+    it("clears the selection", () => {
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+      selectBoth();
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+
+      expect(
+        screen.queryByRole("region", { name: "Merge selection" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByLabelText("Select Burgan Field for merge"),
+      ).not.toBeChecked();
+    });
+
+    it("proposes the picked pair and stays on the list", () => {
+      mutation.mutate.mockImplementation((ids, { onSuccess }) => {
+        mutation.isSuccess = true;
+        onSuccess();
+      });
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+      selectBoth();
+
+      fireEvent.click(screen.getByRole("button", { name: "Propose merge" }));
+
+      expect(mutation.mutate).toHaveBeenCalledWith([1, 2], expect.any(Object));
+      expect(screen.getByText("Merge proposed.")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Review now →" }),
+      ).toHaveAttribute("href", "/merge-candidate-review");
+      expect(screen.getByText("Burgan Field")).toBeInTheDocument();
+    });
+
+    it("explains a pair that is already waiting for review", () => {
+      mutation.error = Object.assign(
+        new Error(
+          "A pending merge candidate already exists for resources [1, 2].",
+        ),
+        { status: 400 },
+      );
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+      selectBoth();
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "These two fields are already waiting for review.",
+      );
+    });
+
+    it("clears a stale error when the selection changes", () => {
+      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
+      selectBoth();
+      mutation.reset.mockClear();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove Ghawar Field from merge" }),
+      );
+
+      expect(mutation.reset).toHaveBeenCalled();
     });
   });
 });

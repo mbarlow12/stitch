@@ -5,7 +5,7 @@
 [![Docker Checks](https://github.com/RMI/stitch/actions/workflows/docker.yml/badge.svg?branch=main)](https://github.com/RMI/stitch/actions/workflows/docker.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-Stitch is an oil & gas asset data platform built by [RMI](https://rmi.org). It consolidates fragmented upstream datasets into a single, provenance-aware view of oil & gas fields, backed by a database and exposed through a UI and API. It's built for climate researchers, energy analysts, and policy teams who need trustworthy, source-attributed data.
+Stitch is a platform built by [RMI](https://rmi.org) to integrate diverse sector-specific datasets and enhance them with AI, starting with oil & gas. It consolidates fragmented upstream datasets into a single, provenance-aware view of oil & gas fields, backed by a database and exposed through a UI and API. It's built for climate researchers, energy analysts, and policy teams who need trustworthy, source-attributed data.
 
 **What Stitch does:**
 
@@ -45,7 +45,7 @@ Most common operations have `make` shortcuts. Run `make <target>` from the repo 
 |---|---|
 | `make all` | Build all Python packages and the frontend |
 | `make build-python` | Build all discovered Python packages (under `packages/`) |
-| `make build-python PKG=stitch-auth` | Build a single package by name |
+| `make build-python PKG=stitch-ogsi` | Build a single package by name |
 | `make frontend` | Build the frontend |
 
 Python package discovery is automatic — any subdirectory of `packages/` with a `pyproject.toml` is included. Builds are incremental via stamp files under `build/`.

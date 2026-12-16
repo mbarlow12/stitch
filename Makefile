@@ -78,26 +78,12 @@ uv-test-target-exact:
 # UV Packages
 # ---------------------------------------------------------------------
 
-pkg-build-auth:
-	$(UV) build --package stitch-auth
-pkg-test-auth:
-	$(MAKE) uv-test-target PKG=stitch-auth TEST_PATH=packages/stitch-auth
-pkg-test-exact-auth:
-	$(MAKE) uv-test-target-exact PKG=stitch-auth TEST_PATH=packages/stitch-auth
-
 pkg-build-client:
 	$(UV) build --package stitch-client
 pkg-test-client:
 	$(MAKE) uv-test-target PKG=stitch-client TEST_PATH=packages/stitch-client
 pkg-test-exact-client:
 	$(MAKE) uv-test-target-exact PKG=stitch-client TEST_PATH=packages/stitch-client
-
-pkg-build-models:
-	$(UV) build --package stitch-models
-pkg-test-models:
-	$(MAKE) uv-test-target PKG=stitch-models TEST_PATH=packages/stitch-models
-pkg-test-exact-models:
-	$(MAKE) uv-test-target-exact PKG=stitch-models TEST_PATH=packages/stitch-models
 
 pkg-build-ogsi:
 	$(UV) build --package stitch-ogsi
@@ -272,9 +258,31 @@ reboot-docker-heavy: clean-docker
 follow-stack-logs:
 	$(DOCKER_COMPOSE_DEV) --profile full logs -f
 
-# A comment inside a backslash-continued .PHONY line swallows the rest of the
-# logical line, which left this declaration with no prerequisites at all.
-# .PHONY accumulates across lines, so one line per group keeps the grouping.
+# Replace the local database with a backup: the newest production backup, or
+# BACKUP_URL=<full blob URL>. Needs `az login` with read access to the backups
+# container. See deployments/db/README.md.
+#
+# Find or check the backup before touching the database, so a missing
+# permission or a wrong URL leaves the local data alone.
+#
+# On a fresh volume the db health check passes while initdb still runs on a
+# socket-only server, so wait for the real one to accept TCP connections.
+#
+# Rebuild the alembic image so it has this branch's migrations, not those of
+# whenever the stack was last built.
+db-restore:
+	@set -eu; \
+	backup_url="$$(scripts/db_restore.sh resolve --backup-url "$(BACKUP_URL)")"; \
+	$(DOCKER_COMPOSE_DEV) stop api seed; \
+	$(DOCKER_COMPOSE_DEV) up --detach --wait db; \
+	echo "Recreating the local database"; \
+	$(DOCKER_COMPOSE_DEV) exec -T db sh -c 'until pg_isready -q -h localhost; do sleep 1; done; dropdb --force --if-exists -U "$$POSTGRES_USER" "$$POSTGRES_DB" && createdb -U "$$POSTGRES_USER" "$$POSTGRES_DB" && sh /docker-entrypoint-initdb.d/00-init-roles.sh'; \
+	PGHOST=host.docker.internal PGPORT=5432 \
+	PGPASSWORD="$$($(DOCKER_COMPOSE_DEV) exec -T db printenv STITCH_MIGRATOR_PASSWORD)" \
+		scripts/db_restore.sh restore \
+		--database "$$($(DOCKER_COMPOSE_DEV) exec -T db printenv POSTGRES_DB)" \
+		--backup-url "$$backup_url"; \
+	$(DOCKER_COMPOSE_DEV) run --rm --build alembic
 
 # Workspace
 .PHONY: check lint test format format-check lock-check
@@ -307,5 +315,5 @@ follow-stack-logs:
 .PHONY: frontend-dev frontend-clean
 
 # Docker
-.PHONY: clean-docker dev-docker reboot-docker reboot-docker-heavy
+.PHONY: clean-docker dev-docker reboot-docker reboot-docker-heavy db-restore
 .PHONY: stack-frontend-dev follow-stack-logs

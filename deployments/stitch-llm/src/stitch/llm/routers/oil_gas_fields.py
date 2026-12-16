@@ -7,27 +7,23 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query
 from starlette.status import (
     HTTP_404_NOT_FOUND,
-    HTTP_409_CONFLICT,
     HTTP_502_BAD_GATEWAY,
     HTTP_503_SERVICE_UNAVAILABLE,
 )
 from stitch.client import StitchAPIError
-from stitch.auth.permissions import SERVICE_LLM_SUGGEST
 
-from stitch.llm.auth import CurrentUser, require_permissions
+from stitch.llm.auth import SERVICE_LLM_SUGGEST, CurrentUser, require_permissions
 from stitch.llm.azure_responses import AzureResponsesClient, extract_public_citations
 from stitch.llm.client import StitchApiClient
 from stitch.llm.entities import FieldSuggestionResponse
 from stitch.llm.errors import (
     AzureResponsesError,
-    FieldAlreadyPopulatedError,
     LLMConfigurationError,
     ModelOutputError,
 )
 from stitch.llm.suggestions import (
     AllowedSuggestionField,
     build_field_suggestion_input,
-    ensure_field_is_missing,
     is_string_suggestion_field,
     parse_field_suggestion_response,
     sanitize_and_validate_suggested_value,
@@ -81,11 +77,6 @@ async def suggest_oil_gas_field_value(
             status_code=HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
-
-    try:
-        ensure_field_is_missing(detail_view, field)
-    except FieldAlreadyPopulatedError as exc:
-        raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     input_messages = build_field_suggestion_input(
         resource_id=id,

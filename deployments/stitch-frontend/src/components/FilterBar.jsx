@@ -2,8 +2,16 @@ import FilterDropdown from "./FilterDropdown";
 import { FILTER_FIELDS, EMPTY_FILTERS } from "../config/filters";
 import { useResourceFilterOptions } from "../hooks/useResources";
 
-export default function FilterBar({ endpoint, filters, onFiltersChange }) {
-  const { data: filterOptions } = useResourceFilterOptions(endpoint);
+export default function FilterBar({
+  endpoint,
+  filters,
+  onFiltersChange,
+  optionParams,
+}) {
+  const { data: filterOptions } = useResourceFilterOptions(
+    endpoint,
+    optionParams,
+  );
 
   // Flatten active filters into chips: [{ field, label, value, displayValue }, ...]
   // `value` is the stored/API value; `displayValue` is what the user sees.
@@ -31,7 +39,7 @@ export default function FilterBar({ endpoint, filters, onFiltersChange }) {
     <div className="space-y-2" data-testid="filter-bar">
       {/* Dropdowns row */}
       <div className="flex flex-wrap gap-2">
-        {FILTER_FIELDS.map(({ key, label, formatValue }) => {
+        {FILTER_FIELDS.map(({ key, label, formatValue, searchable }) => {
           const options = (filterOptions?.[key] ?? [])
             .map((value) => ({
               value,
@@ -46,6 +54,7 @@ export default function FilterBar({ endpoint, filters, onFiltersChange }) {
               options={options}
               selected={filters[key] ?? []}
               onChange={(values) => handleDropdownChange(key, values)}
+              searchable={searchable}
             />
           );
         })}

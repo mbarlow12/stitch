@@ -4,11 +4,10 @@ from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from stitch.api.auth import CurrentUser
 from stitch.api.db.errors import (
     InvalidActionError,
     ResourceIntegrityError,
@@ -19,9 +18,14 @@ from stitch.api.entities import (
     FieldComparisonView,
     MergeCandidateCreateRequest,
     MergeCandidateDetailView,
+    MergeCandidateListItemView,
+    MergeCandidatePage,
+    MergeCandidateQueryParams,
     MergeCandidateReviewRequest,
     MergeCandidateStatus,
     MergeCandidateView,
+    OGFieldQueryParams,
+    User,
 )
 from stitch.api.observability.context import named_query
 from stitch.ogsi.model import OGFieldSource
@@ -31,10 +35,12 @@ from stitch.ogsi.model.types import OGSISrcKey
 from .model import (
     MergeCandidateItemModel,
     MergeCandidateModel,
+    OGFieldResourceState,
     OGFieldSourcePriority,
     ResourceModel,
 )
-from .og_field_resource_actions import apply_resource_merge
+from .og_field_resource_actions import apply_resource_merge, profile_mask
+from .queries import resource_state_query
 from .utils import coalesce_resources_with_sources
 
 
@@ -63,10 +69,11 @@ async def _load_mergeable_resources(
 
     repointed = [r for r in results if r.repointed_id is not None]
     if repointed:
-        reprs = map(repr, repointed)
-        msg = f"Repointed: [{','.join(reprs)}]"
+        moved = ", ".join(
+            f"resource {r.id} is now resource {r.repointed_id}" for r in repointed
+        )
         raise ResourceIntegrityError(
-            f"Cannot merge any resource that has already been merged. {msg}"
+            f"Cannot merge any resource that has already been merged: {moved}."
         )
 
     return results
@@ -79,9 +86,7 @@ def _fingerprint(resource_ids: Sequence[int]) -> str:
 def _candidate_to_view(model: MergeCandidateModel) -> MergeCandidateView:
     return MergeCandidateView(
         id=model.id,
-        resource_ids=[
-            item.resource_id for item in sorted(model.items, key=lambda i: i.position)
-        ],
+        resource_ids=_ordered_resource_ids(model),
         status=model.status,
         review_notes=model.review_notes,
         merged_resource_id=model.merged_resource_id,
@@ -171,14 +176,64 @@ async def _default_source_priority(session: AsyncSession) -> dict[str, int]:
     return {source: priority for source, priority in rows.all()}
 
 
+def _ordered_resource_ids(model: MergeCandidateModel) -> list[int]:
+    return [item.resource_id for item in sorted(model.items, key=lambda i: i.position)]
+
+
+def _candidate_name_column(permission_mask: int) -> ColumnElement[str | None]:
+    """A candidate's display name, as SQL over the resource-state read model, so
+    the list can both return and sort by it and the detail view names its
+    candidate the same way. See ``MergeCandidateListItemView.name``.
+
+    The merged resource's name wins once approved; otherwise the name of the
+    candidate's first resource (by position) that has one. Names come from the
+    caller's permission profile and only the read model's ``name`` column is
+    read. The read model only holds listable resources, so a merged-away
+    original has no row and the merged resource names its candidate.
+    """
+    state = OGFieldResourceState
+    item = MergeCandidateItemModel
+    candidate = MergeCandidateModel
+    merged_name = (
+        select(state.name)
+        .where(
+            state.resource_id == candidate.merged_resource_id,
+            state.permission_mask == permission_mask,
+        )
+        .scalar_subquery()
+    )
+    first_resource_name = (
+        select(state.name)
+        .join(item, item.resource_id == state.resource_id)
+        .where(
+            item.merge_candidate_id == candidate.id,
+            state.permission_mask == permission_mask,
+            state.name.is_not(None),
+        )
+        .order_by(item.position)
+        .limit(1)
+        .scalar_subquery()
+    )
+    return func.coalesce(merged_name, first_resource_name)
+
+
+def _candidate_to_list_item_view(
+    model: MergeCandidateModel, name: str | None
+) -> MergeCandidateListItemView:
+    return MergeCandidateListItemView(
+        **_candidate_to_view(model).model_dump(), name=name
+    )
+
+
 def _candidate_to_detail_view(
     model: MergeCandidateModel,
+    name: str | None,
     compare: Sequence[FieldComparisonView],
 ) -> MergeCandidateDetailView:
-    # MergeCandidateDetailView is MergeCandidateView + `compare`; reuse the base
+    # MergeCandidateDetailView is the list item + `compare`; reuse the base
     # mapping so the shared fields stay defined in one place.
     return MergeCandidateDetailView(
-        **_candidate_to_view(model).model_dump(),
+        **_candidate_to_list_item_view(model, name).model_dump(),
         compare=list(compare),
     )
 
@@ -199,15 +254,163 @@ async def _load_candidate_model(
     return model
 
 
-async def list_merge_candidates(session: AsyncSession) -> list[MergeCandidateView]:
+# Work still to do first: candidates awaiting review, then denied, then
+# approved.
+_STATUS_SORT_RANK = {
+    MergeCandidateStatus.PENDING: 0,
+    MergeCandidateStatus.DENIED: 1,
+    MergeCandidateStatus.APPROVED: 2,
+}
+
+
+def _list_order(
+    params: MergeCandidateQueryParams, name: ColumnElement[str | None]
+) -> tuple[ColumnElement[Any], ...]:
+    """ORDER BY for the list. ``id`` always ends it, so pages stay stable when
+    candidates share a sort value (bulk creation, equal names)."""
+    if params.sort_by == "status":
+        status_rank = case(_STATUS_SORT_RANK, value=MergeCandidateModel.status)
+        rank = status_rank.asc() if params.sort_order == "asc" else status_rank.desc()
+        # Newest first within each status, whichever way the groups run.
+        return (
+            rank,
+            MergeCandidateModel.created.desc(),
+            MergeCandidateModel.id.desc(),
+        )
+
+    sort_column = (
+        name
+        if params.sort_by == "name"
+        else getattr(MergeCandidateModel, params.sort_by)
+    )
+    if params.sort_order == "asc":
+        return (sort_column.asc().nulls_last(), MergeCandidateModel.id.asc())
+    return (sort_column.desc().nulls_last(), MergeCandidateModel.id.desc())
+
+
+# Postgres bigint; a larger number cannot be a resource id (and would overflow
+# the comparison).
+_MAX_RESOURCE_ID = 2**63 - 1
+
+
+def _as_resource_id(q: str) -> int | None:
+    """``q`` as a resource id, or ``None`` when it cannot be one.
+
+    Only ASCII digits count (``str.isdigit`` also accepts e.g. "²", which
+    ``int`` rejects), and the length check keeps ``int`` away from strings past
+    Python's integer-conversion limit.
+    """
+    if not (q.isascii() and q.isdigit()) or len(q) > len(str(_MAX_RESOURCE_ID)):
+        return None
+    value = int(q)
+    return value if value <= _MAX_RESOURCE_ID else None
+
+
+def _candidate_search_condition(q: str, permission_mask: int) -> ColumnElement[bool]:
+    """Candidates matching ``q``; see ``MergeCandidateFilterParams.q``.
+
+    Text matching is the field list's own ``q`` search over the read model, so
+    it sees the caller's permission profile. The read model only holds listable
+    resources, so an approved candidate's merged-away originals cannot match
+    by text; its merged resource can.
+
+    A numeric ``q`` matches the candidate's own resource ids directly, without
+    the read model, so it does find merged-away originals. That is deliberate:
+    searching an old resource id shows the candidate that merged it. Leading
+    zeros are ignored, so "0042" matches resource 42.
+
+    Known gap: text only reaches a candidate through resources that are still
+    listable. Once a later approval merges them away (an approved candidate's
+    merged resource merged again, or a denied candidate's resources merged by
+    another candidate), that candidate is found only by resource id.
+    """
+    matching = (
+        resource_state_query(OGFieldQueryParams(q=q), permission_mask)
+        .order_by(None)
+        .scalar_subquery()
+    )
+    resource_match = [MergeCandidateItemModel.resource_id.in_(matching)]
+    merged_match = [MergeCandidateModel.merged_resource_id.in_(matching)]
+    resource_id = _as_resource_id(q)
+    if resource_id is not None:
+        resource_match.append(MergeCandidateItemModel.resource_id == resource_id)
+        merged_match.append(MergeCandidateModel.merged_resource_id == resource_id)
+    return or_(
+        *merged_match,
+        MergeCandidateModel.id.in_(
+            select(MergeCandidateItemModel.merge_candidate_id).where(
+                or_(*resource_match)
+            )
+        ),
+    )
+
+
+async def list_merge_candidates(
+    session: AsyncSession,
+    params: MergeCandidateQueryParams,
+    licensed_sources: Collection[OGSISrcKey] | None = None,
+) -> MergeCandidatePage:
+    """One page of merge candidates, with whole-queue counts by status."""
+    mask = profile_mask(licensed_sources)
+    name = _candidate_name_column(mask).label("name")
+    conditions = []
+    if params.status:
+        conditions.append(MergeCandidateModel.status.in_(params.status))
+    q = (params.q or "").strip()
+    if q:
+        conditions.append(_candidate_search_condition(q, mask))
+
+    with named_query("merge_candidates.list.count"):
+        total = (
+            await session.scalar(
+                select(func.count()).select_from(MergeCandidateModel).where(*conditions)
+            )
+        ) or 0
+
     stmt = (
-        select(MergeCandidateModel)
+        select(MergeCandidateModel, name)
         .options(selectinload(MergeCandidateModel.items))
-        .order_by(MergeCandidateModel.created.desc())
+        .where(*conditions)
+        .order_by(*_list_order(params, name))
+        .limit(params.limit)
+        .offset(params.offset)
     )
     with named_query("merge_candidates.list"):
+        page_rows = (await session.execute(stmt)).all()
+
+    with named_query("merge_candidates.list.status_counts"):
+        rows = await session.execute(
+            select(MergeCandidateModel.status, func.count()).group_by(
+                MergeCandidateModel.status
+            )
+        )
+    status_counts = dict.fromkeys(MergeCandidateStatus, 0)
+    for status, count in rows.all():
+        status_counts[MergeCandidateStatus(status)] = count
+
+    return MergeCandidatePage(
+        items=[
+            _candidate_to_list_item_view(candidate, candidate_name)
+            for candidate, candidate_name in page_rows
+        ],
+        total_count=total,
+        page=params.page,
+        page_size=params.page_size,
+        status_counts=status_counts,
+    )
+
+
+async def existing_candidate_resource_sets(
+    session: AsyncSession,
+) -> set[frozenset[int]]:
+    """The resource set of every merge candidate, whatever its status."""
+    stmt = select(MergeCandidateModel).options(selectinload(MergeCandidateModel.items))
+    with named_query("merge_candidates.resource_sets"):
         candidates = (await session.scalars(stmt)).all()
-    return [_candidate_to_view(candidate) for candidate in candidates]
+    return {
+        frozenset(item.resource_id for item in candidate.items)
+        for candidate in candidates
+    }
 
 
 async def get_merge_candidate(
@@ -215,12 +418,13 @@ async def get_merge_candidate(
     candidate_id: int,
     licensed_sources: Collection[OGSISrcKey] | None = None,
 ) -> MergeCandidateDetailView:
+    # Resolved first, so a caller with no read-model profile is refused (403)
+    # before any work is done.
+    name_column = _candidate_name_column(profile_mask(licensed_sources))
     with named_query("merge_candidates.detail.load"):
         candidate = await _load_candidate_model(session, candidate_id)
 
-    resource_ids = [
-        item.resource_id for item in sorted(candidate.items, key=lambda i: i.position)
-    ]
+    resource_ids = _ordered_resource_ids(candidate)
 
     # Computed live: repointed (post-merge) resources coalesce to a null-shell
     # here, so an APPROVED candidate's `compare` reflects the emptied originals.
@@ -250,12 +454,19 @@ async def get_merge_candidate(
     resource_views = [by_id[rid].view for rid in resource_ids]
     compare = _build_comparison(resource_views, sources_with_priority)
 
-    return _candidate_to_detail_view(candidate, compare)
+    with named_query("merge_candidates.detail.name"):
+        name = await session.scalar(
+            select(name_column)
+            .select_from(MergeCandidateModel)
+            .where(MergeCandidateModel.id == candidate.id)
+        )
+
+    return _candidate_to_detail_view(candidate, name, compare)
 
 
 async def create_merge_candidate(
     session: AsyncSession,
-    user: CurrentUser,
+    user: User,
     request: MergeCandidateCreateRequest,
 ) -> MergeCandidateView:
     resource_ids = _normalize_resource_ids(request.resource_ids)
@@ -302,9 +513,122 @@ async def create_merge_candidate(
     return _candidate_to_view(candidate)
 
 
+async def create_merge_candidates_bulk(
+    session: AsyncSession,
+    user: User,
+    groups: Sequence[Sequence[int]],
+) -> None:
+    with named_query("merge_candidates.bulk_create"):
+        candidates = [
+            MergeCandidateModel.create(created_by=user, fingerprint=_fingerprint(group))
+            for group in groups
+        ]
+        session.add_all(candidates)
+        await session.flush()
+
+        session.add_all(
+            [
+                MergeCandidateItemModel(
+                    merge_candidate_id=candidate.id,
+                    resource_id=resource_id,
+                    position=position,
+                )
+                for candidate, group in zip(candidates, groups)
+                for position, resource_id in enumerate(group)
+            ]
+        )
+        await session.flush()
+
+
+async def _reroute_pending_candidates(
+    session: AsyncSession,
+    user: User,
+    merged_away_ids: Sequence[int],
+    new_id: int,
+) -> None:
+    """Repoint other PENDING candidates off resources that a merge just consumed.
+
+    Approving a candidate merges ``merged_away_ids`` into the brand-new resource
+    ``new_id`` and repoints the originals. Any *other* PENDING candidate that
+    still references one of those originals would otherwise be stranded: its
+    comparison would coalesce an emptied null-shell, and its own approval would
+    fail the already-merged guard, leaving Deny as the only (dishonest) exit.
+
+    Instead, rewrite each such candidate in place to reference ``new_id``. It
+    stays PENDING and reviewable, and because ``get_merge_candidate`` builds the
+    comparison live from the stored item rows, the review pane immediately shows
+    ``new_id``'s current values. Rides the caller's transaction.
+
+    Call this *after* the approved candidate has been marked APPROVED: the query
+    below autoflushes that status change, so the ``status == PENDING`` filter
+    excludes it on its own and no explicit exclude id is needed.
+    """
+    merged_away = set(merged_away_ids)
+    # Targeted query: only candidates that actually reference a merged-away
+    # resource can be stale, so join through the items and filter on
+    # ``resource_id`` rather than scanning every PENDING candidate.
+    stmt = (
+        select(MergeCandidateModel)
+        .join(
+            MergeCandidateItemModel,
+            MergeCandidateItemModel.merge_candidate_id == MergeCandidateModel.id,
+        )
+        .where(
+            MergeCandidateItemModel.resource_id.in_(merged_away),
+            MergeCandidateModel.status == MergeCandidateStatus.PENDING,
+        )
+        .options(selectinload(MergeCandidateModel.items))
+        .distinct()
+    )
+    candidates = (await session.scalars(stmt)).all()
+    if not candidates:
+        return
+
+    # A rerouted candidate always contains new_id, which is brand-new, so its
+    # fingerprint cannot collide with any pre-existing candidate -- only with
+    # another candidate rerouted in this same pass (e.g. A+C and B+C both become
+    # D+C). Track survivors' member sets and drop later duplicates: they are now
+    # the identical proposal. Order by id so the survivor is deterministic.
+    kept: set[str] = set()
+    for candidate in sorted(candidates, key=lambda c: c.id):
+        # Rewrite each merged-away member to new_id. If a candidate held more than
+        # one merged-away id (e.g. approving A+B collapses a member of A+B+C),
+        # they all collapse to new_id; drop the duplicate items to respect the
+        # (candidate, resource_id) unique constraint.
+        seen_ids: set[int] = set()
+        new_ids: list[int] = []
+        for item in sorted(candidate.items, key=lambda i: i.position):
+            target = new_id if item.resource_id in merged_away else item.resource_id
+            if target in seen_ids:
+                # Removing from the delete-orphan collection deletes the row on
+                # flush and keeps candidate.items consistent in memory.
+                candidate.items.remove(item)
+                continue
+            item.resource_id = target
+            seen_ids.add(target)
+            new_ids.append(target)
+
+        # Delete the candidate when it can no longer stand on its own:
+        #   * fewer than two members -- it was a subset of the approved candidate
+        #     (e.g. A+B when A+B+C is approved), collapsed to just [new_id], and a
+        #     single-member candidate can never be approved (_normalize_resource_ids
+        #     requires >=2). It is fully subsumed by the approval anyway.
+        #   * a member set already kept this pass -- it is now the identical
+        #     proposal as an earlier survivor.
+        fingerprint = _fingerprint(new_ids)
+        if len(new_ids) < 2 or fingerprint in kept:
+            await session.delete(candidate)
+            continue
+        kept.add(fingerprint)
+        candidate.fingerprint = fingerprint
+        candidate.last_updated_by_id = user.id
+
+    await session.flush()
+
+
 async def approve_merge_candidate(
     session: AsyncSession,
-    user: CurrentUser,
+    user: User,
     candidate_id: int,
     request: MergeCandidateReviewRequest | None = None,
 ) -> MergeCandidateView:
@@ -315,9 +639,7 @@ async def approve_merge_candidate(
             f"Merge candidate {candidate_id} is not pending; current status={candidate.status}."
         )
 
-    resource_ids = [
-        item.resource_id for item in sorted(candidate.items, key=lambda i: i.position)
-    ]
+    resource_ids = _ordered_resource_ids(candidate)
     with named_query("merge_candidates.approve.load_resources"):
         await _load_mergeable_resources(session, resource_ids)
     merged_resource = await apply_resource_merge(
@@ -332,6 +654,16 @@ async def approve_merge_candidate(
     candidate.reviewed_by_id = user.id
     candidate.last_updated_by_id = user.id
     candidate.merged_resource_id = merged_resource.id
+
+    # Reroute after marking this candidate APPROVED: the reroute query autoflushes
+    # the status change, so its PENDING filter excludes this candidate on its own.
+    await _reroute_pending_candidates(
+        session=session,
+        user=user,
+        merged_away_ids=resource_ids,
+        new_id=merged_resource.id,
+    )
+
     with named_query("merge_candidates.approve.persist"):
         await session.flush()
         candidate = await _load_candidate_model(session, candidate_id)
@@ -340,7 +672,7 @@ async def approve_merge_candidate(
 
 async def deny_merge_candidate(
     session: AsyncSession,
-    user: CurrentUser,
+    user: User,
     candidate_id: int,
     request: MergeCandidateReviewRequest | None = None,
 ) -> MergeCandidateView:

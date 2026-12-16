@@ -66,10 +66,10 @@ table schema stays uniform (the KQL in [`PERFORMANCE.md`](./PERFORMANCE.md) and
 the repo, so recreating an environment reverts it to `None` (a greyed-out Logs
 blade) — reconfigure it when that happens.
 
-### ETL pipelines (temporary POC wiring)
+### ETL pipelines (OGSI-specific)
 
 The single `etl` Container App is deployed from a pre-built image published by
-the separate `stitch-etl-poc` repository (`ghcr.io/rmi/stitch-etl-poc`). This
+the separate `stitch-etl-ogsi` repository (`ghcr.io/rmi/stitch-etl-ogsi`). This
 pipeline does **not** build it; it only deploys the tag named by the
 `ETL_IMAGE_TAG` variable (defaulting to `main`). The one app serves both
 datasets under `/api/v1/etl/gem/*` and `/api/v1/etl/wm/*`.
@@ -82,6 +82,9 @@ Seed and ETL are mutually exclusive per lane:
 
 - `development`: `seed` builds and runs; ETL deploy is skipped.
 - `staging` / `production`: ETL deploys; `seed` is skipped.
+
+A new `staging` database also starts as a copy of the newest production backup
+(see "Restoring from a backup" in `deployments/db/README.md`).
 
 Because the ETL image lives in another repo's GHCR, the Container App needs
 stored pull credentials. The ephemeral `GITHUB_TOKEN` cannot be used (it expires
@@ -291,7 +294,8 @@ The ETL wiring was consolidated from two apps (`etl-gem`, `etl-woodmac`, two
 images) to one (`etl`, one image). To migrate a lane safely:
 
 1. Merge the consolidation to `stitch-etl-poc` `main` first, so
-   `ghcr.io/rmi/stitch-etl-poc:main` is published before this repo references it.
+1. Merge the consolidation to `stitch-etl-ogsi` `main` first, so
+`ghcr.io/rmi/stitch-etl-ogsi:main` is published before this repo references it.
 2. On the lane's GitHub Environment, add `ETL_IMAGE_TAG` (`main`) and delete the
    old `ETL_GEM_IMAGE_TAG` / `ETL_WOODMAC_IMAGE_TAG` variables.
 3. Deploy this repo; confirm the new `<name>-etl` app is healthy
@@ -324,7 +328,15 @@ deployments, `pr-*`, `main` deploy to the same PostgreSQL instance, with
 separate logical DBs)
 
 It also handles running `db-migrations` (via Alembic in the `api` image) and
-`seed`, both directly from GH Actions (rather than starting on Azure).
+`seed`, both directly from GH Actions (rather than starting on Azure). After the
+API deploy, `rebuild-read-model` rebuilds the API's resource-state read model
+from the same `api` image; nothing waits on it, so a failure never blocks a
+deploy. `scheduled-rebuild-read-model.yml` also rebuilds it every 6 hours for the
+long-lived `main` and `production` deployments, using the API image tag each
+deploy pushes. Scheduled runs come from `main`, and the production environment
+only accepts deployments from the `production` branch, so the scheduled run
+starts the same workflow on `production` for that one. Either can also be run
+by hand from the Actions tab. See [`api/READ_MODEL.md`](./api/READ_MODEL.md).
 
 ### Custom domains (RMI hostnames)
 
@@ -510,14 +522,11 @@ named:
   source: feeds both the backend services' `AUTH_AUDIENCE` and the frontend's `auth0Audience`.
 - `AUTH0_DOMAIN` (example: `rmi-spd.us.auth0.com`) — the Auth0 tenant domain. Feeds the
   frontend's `auth0Domain` and, by default, derives the backend `AUTH_ISSUER`
-  (`https://<domain>/`) and `AUTH_JWKS_URI` (`https://<domain>/.well-known/jwks.json`).
+  (`https://<domain>/`).
 - `AUTH0_CLIENT_ID` (example: `<public-client-id>`)
 - `AUTH_ISSUER` (optional; example: `https://rmi-spd.us.auth0.com/`) — override for the value
   derived from `AUTH0_DOMAIN`. Only set on lanes using an Auth0 custom domain whose issuer
   differs from the raw tenant host.
-- `AUTH_JWKS_URI` (optional; example: `https://rmi-spd.us.auth0.com/.well-known/jwks.json`) —
-  override for the value derived from `AUTH0_DOMAIN`. Same custom-domain caveat as
-  `AUTH_ISSUER`.
 - `STITCH_LLM_AZURE_OPENAI_BASE_URL` (example: `https://stitch-foundry-dev.openai.azure.com/openai/v1`)
 - `STITCH_LLM_AZURE_OPENAI_MODEL` (example: `gpt-5.1-chat`)
 - `STITCH_LLM_AZURE_OPENAI_TIMEOUT_SECONDS` (example: `30`)
@@ -530,6 +539,10 @@ named:
   storage above).
 - `ETL_IMAGE_TAG` (example: `main`) — optional; consolidated ETL image tag to
   deploy, defaults to `main`. Only used on `staging` / `production`.
+- `RESTORE_AZURE_CLIENT_ID` (example: the client ID of `stitch-restore-identity`)
+  — the read-only identity `deploy-db` signs in as to restore a backup into a
+  new staging database. Only needed on `staging`. See "Restoring from a backup"
+  in `deployments/db/README.md`.
 
 The two frontend URLs together define the single CORS origin the API and
 stitch-llm services will accept for a given deployment, so
@@ -557,7 +570,7 @@ they have to match where the frontend actually lands:
   the app to boot (it validates every dataset at startup), so it must be set
   even though GEM does not use it. Only needed on `staging` / `production`.
 - `GHCR_ETL_PULL_TOKEN` — classic PAT with `read:packages` used to pull the ETL
-  image from the `stitch-etl-poc` GHCR. Only needed on `staging` /
+  image from the `stitch-etl-ogsi` GHCR. Only needed on `staging` /
   `production`.
 
 Current validation behavior:
