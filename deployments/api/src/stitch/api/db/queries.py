@@ -31,6 +31,7 @@ from stitch.api.entities import (
     FILTER_OPTION_FIELDS,
     OGFieldFilterParams,
     OGFieldQueryParams,
+    OGFieldResourceQueryParams,
 )
 from stitch.ogsi.model.types import OGSISrcKey
 
@@ -158,6 +159,35 @@ def base_source_query(
     return stmt.order_by(*_build_sort_clauses(pivot_cte, params, "source_pk"))
 
 
+def source_search_query(
+    params: OGFieldQueryParams,
+    licensed_sources: Collection[OGSISrcKey],
+) -> Select[Any]:
+    # Start with source headers: standalone sources need neither memberships nor values.
+    source = OilGasFieldSourceModel
+    value = OilGasFieldSourceValueModel
+    fields = dict.fromkeys([*_participating_columns(params), *FILTER_OPTION_FIELDS])
+    pivot = (
+        select(source.id.label("source_pk"), source.source)
+        .outerjoin(value, value.source_pk == source.id)
+        .where(source.source.in_(set(licensed_sources).intersection(params.source)))
+        .group_by(source.id, source.source)
+    )
+    if params.id is not None:
+        pivot = pivot.where(source.id == params.id)
+    base = _add_pivot_columns(
+        pivot,
+        fields,
+        value.colname,
+        lambda field: getattr(value, value_attr_for(field)),
+    ).cte("visible_sources")
+    return (
+        select(base.c.source_pk, *(base.c[field] for field in FILTER_OPTION_FIELDS))
+        .where(*_build_field_conditions(base, params))
+        .order_by(*_build_sort_clauses(base, params))
+    )
+
+
 def _ranked(base_cte: CTE) -> CTE:
     cols = base_cte.c
     return (
@@ -203,24 +233,24 @@ def coalesced_winner_rows(
 
 def field_source_candidates(
     resource_id: int,
-    field: str,
+    field: str | None,
     licensed_sources: Collection[OGSISrcKey] | None = None,
 ) -> Select[tuple[Any, ...]]:
     base = construct_base_query_statement(licensed_sources, resource_ids=[resource_id])
     ranked = _ranked(base)
     c = ranked.c
-    return (
-        select(
-            c.source,
-            c.source_pk,
-            c.value_text,
-            c.value_num,
-            c.value_json,
-            c.override_priority.is_not(None).label("is_override"),
-        )
-        .where(c.colname == field)
-        .order_by(c.rn)
+    stmt = select(
+        c.colname,
+        c.source,
+        c.source_pk,
+        c.value_text,
+        c.value_num,
+        c.value_json,
+        c.override_priority.is_not(None).label("is_override"),
     )
+    if field is not None:
+        stmt = stmt.where(c.colname == field)
+    return stmt.order_by(c.colname, c.rn)
 
 
 def coalesced_candidate_rows(
@@ -265,7 +295,7 @@ def resource_universe() -> Select[tuple[int]]:
 
 
 def resource_state_query(
-    params: OGFieldQueryParams, permission_mask: int
+    params: OGFieldResourceQueryParams, permission_mask: int
 ) -> Select[tuple[int]]:
     state = OGFieldResourceState
     profile = _resource_state_profile(permission_mask)
@@ -278,7 +308,7 @@ def resource_state_query(
 
 
 def resource_state_page_query(
-    params: OGFieldQueryParams, permission_mask: int
+    params: OGFieldResourceQueryParams, permission_mask: int
 ) -> Select[Any]:
     state = OGFieldResourceState
     page = (
@@ -362,7 +392,7 @@ def _build_field_conditions(
 
 def _build_sort_clauses(
     cte: CTE | Select,
-    params: OGFieldQueryParams,
+    params: OGFieldResourceQueryParams,
     default: Literal["resource_id", "source_pk"] = "source_pk",
 ) -> list[Any]:
     direction = desc if params.sort_order == "desc" else asc

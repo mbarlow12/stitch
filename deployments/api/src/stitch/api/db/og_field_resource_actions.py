@@ -14,9 +14,8 @@ from stitch.api.db.errors import (
 )
 from stitch.api.observability.context import named_query
 from stitch.api.entities import (
-    FILTER_OPTION_FIELDS,
     OGFieldFilterParams,
-    OGFieldQueryParams,
+    OGFieldResourceQueryParams,
     User,
 )
 from stitch.api.db.og_field_source_actions import (
@@ -53,9 +52,7 @@ from .read_model.state import (
     refresh_resource_state,
     refresh_resource_states,
 )
-from .utils import (
-    resource_model_to_entity,
-)
+from .utils import collect_filter_options, resource_model_to_entity
 
 
 _ALL_SOURCES: frozenset[OGSISrcKey] = frozenset(get_args(OGSISrcKey))
@@ -80,9 +77,9 @@ def profile_mask(licensed_sources: Collection[OGSISrcKey] | None) -> int:
 
 async def query(
     session: AsyncSession,
-    params: OGFieldQueryParams,
+    params: OGFieldResourceQueryParams,
     licensed_sources: Collection[OGSISrcKey] | None = None,
-) -> tuple[list[OGFieldListItemView], int, dict[str, list[str]]]:
+) -> tuple[list[OGFieldListItemView], int]:
     if params.sort_by == "source":
         raise HTTPException(
             status_code=422,
@@ -97,8 +94,7 @@ async def query(
         total = (await session.scalar(count_stmt)) or 0
     with named_query("resources.list_page"):
         rows = (await session.execute(resource_state_page_query(params, mask))).all()
-    options = await filter_options(session, params, licensed_sources)
-    return [_state_row_to_list_item_view(row) for row in rows], total, options
+    return [_state_row_to_list_item_view(row) for row in rows], total
 
 
 def _state_row_to_list_item_view(row: Any) -> OGFieldListItemView:
@@ -117,15 +113,9 @@ async def filter_options(
     licensed_sources: Collection[OGSISrcKey] | None = None,
 ) -> dict[str, list[str]]:
     mask = profile_mask(licensed_sources)
-    options: dict[str, set[str]] = {field: set() for field in FILTER_OPTION_FIELDS}
     with named_query("resources.filter_options"):
         stmt = resource_state_filter_option_query(mask, params)
-        for row in await session.execute(stmt):
-            for field, values in options.items():
-                value = getattr(row, field)
-                if value is not None:
-                    values.add(value)
-    return {field: sorted(values) for field, values in options.items()}
+        return collect_filter_options(await session.execute(stmt))
 
 
 async def get(
@@ -196,27 +186,40 @@ async def field_source_values(
         )
     root_id = await resolve_root_id(session, id)
 
+    priorities = await field_priorities(session, root_id, licensed_sources, field=field)
+    return priorities[field]
+
+
+async def field_priorities(
+    session: AsyncSession,
+    resource_id: int,
+    licensed_sources: Collection[OGSISrcKey] | None,
+    *,
+    field: str | None = None,
+) -> dict[str, list[OGFieldSourceValueView]]:
+    fields = ATTRIBUTE_NAMES if field is None else (field,)
+    priorities: dict[str, list[OGFieldSourceValueView]] = {key: [] for key in fields}
     with named_query("resources.field_source_values"):
-        rows = (
-            await session.execute(
-                field_source_candidates(root_id, field, licensed_sources)
-            )
-        ).all()
-    return [
-        OGFieldSourceValueView(
-            source=row.source,
-            source_id=row.source_pk,
-            value=materialize_value(
-                field,
-                value_text=row.value_text,
-                value_num=row.value_num,
-                value_json=row.value_json,
-            ),
-            priority=rank,
-            is_override=bool(row.is_override),
+        rows = await session.execute(
+            field_source_candidates(resource_id, field, licensed_sources)
         )
-        for rank, row in enumerate(rows)
-    ]
+        for row in rows:
+            values = priorities[row.colname]
+            values.append(
+                OGFieldSourceValueView(
+                    source=row.source,
+                    source_id=row.source_pk,
+                    value=materialize_value(
+                        row.colname,
+                        value_text=row.value_text,
+                        value_num=row.value_num,
+                        value_json=row.value_json,
+                    ),
+                    priority=len(values),
+                    is_override=bool(row.is_override),
+                )
+            )
+    return priorities
 
 
 async def set_field_source_priority(
