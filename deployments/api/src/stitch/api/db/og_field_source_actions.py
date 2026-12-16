@@ -1,6 +1,7 @@
 from collections.abc import Collection, Sequence
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 
 from stitch.api.db.config import AsyncSession
 from stitch.api.db.errors import (
@@ -9,8 +10,7 @@ from stitch.api.db.errors import (
     SourceIntegrityError,
     SourceNotFoundError,
 )
-from stitch.api.db.utils import partition_by_id_none
-from stitch.api.entities import OGFieldQueryParams, User
+from stitch.api.entities import FILTER_OPTION_FIELDS, OGFieldQueryParams, User
 from stitch.api.observability.context import named_query
 from stitch.ogsi.model import OGFieldSource, OGFieldResource
 from stitch.ogsi.model.types import OGSISrcKey
@@ -20,11 +20,13 @@ from .model import (
     ResourceModel,
     MembershipModel,
 )
-from .queries import (
-    base_source_query,
-)
+from .queries import base_source_query, source_search_query
 from .read_model.state import lock_resources, refresh_resource_state
-from .utils import resource_model_to_entity
+from .utils import (
+    collect_filter_options,
+    partition_by_id_none,
+    resource_model_to_entity,
+)
 
 
 async def create_source(
@@ -32,9 +34,7 @@ async def create_source(
     user: User,
     source: OGFieldSource,
 ) -> OGFieldSource:
-    """Validate raw JSON into domain model, persist canonical + original."""
 
-    # domain validation (pydantic)
     model = OilGasFieldSourceModel.create_from_entity(source, created_by=user)
 
     session.add(model)
@@ -46,19 +46,6 @@ async def create_source(
 async def _get_attachable_resource(
     session: AsyncSession, resource_id: int
 ) -> ResourceModel:
-    """Lock and fetch a resource that is a valid attachment target.
-
-    The row lock is taken before anything is read or written for the attach,
-    and held to the end of the transaction: concurrent writes to the resource
-    then queue here, and the resource is re-read after locking, so a merge that
-    committed while we waited is seen (rather than attaching to a resource that
-    was just merged away).
-
-    Raises:
-        ResourceNotFoundError: if no resource exists for ``resource_id``.
-        ResourceIntegrityError: if the resource has been merged (repointed);
-            memberships on it would never surface in coalescing/queries.
-    """
     await lock_resources(session, [resource_id])
     resource = await session.get(ResourceModel, resource_id, populate_existing=True)
     if resource is None:
@@ -71,40 +58,61 @@ async def _get_attachable_resource(
     return resource
 
 
+async def add_sources(
+    session: AsyncSession,
+    user: User,
+    source_data: Sequence[int | OGFieldSource],
+    licensed_sources: Collection[OGSISrcKey],
+    resource_id: int | None = None,
+) -> int:
+    if resource_id is None:
+        resource = ResourceModel.create(created_by=user)
+        session.add(resource)
+        await session.flush()
+    else:
+        resource = await _get_attachable_resource(session, resource_id)
+
+    ids = [entry for entry in source_data if isinstance(entry, int)]
+    new = [entry for entry in source_data if not isinstance(entry, int)]
+    models: list[OilGasFieldSourceModel] = []
+    if ids:
+        if len(ids) != len(set(ids)):
+            raise SourceIntegrityError("source_data contains duplicate source IDs.")
+        # Serialize attachments even when the target resources are different.
+        source = OilGasFieldSourceModel
+        locked = await session.scalars(
+            select(source)
+            .where(source.id.in_(ids), source.source.in_(licensed_sources))
+            .order_by(source.id)
+            .with_for_update()
+        )
+        models.extend(locked)
+        if len(models) != len(ids):
+            raise SourceNotFoundError("One or more sources were not found.")
+        attached = await session.scalar(
+            select(MembershipModel.source_pk)
+            .where(MembershipModel.source_pk.in_(ids))
+            .limit(1)
+        )
+        if attached is not None:
+            raise SourceIntegrityError(f"Source {attached} already has a membership.")
+
+    models.extend(await _create_source_models(session, user, new))
+    await _attach_source_models(session, resource, models, user)
+    return resource.id
+
+
 async def create_and_attach_sources(
     session: AsyncSession,
     user: User,
     sources: Sequence[OGFieldSource],
     resource_id: int,
 ) -> Sequence[OGFieldSource]:
-    """Create new sources and attach them to an existing resource.
-
-    Each source is always created (never resolved by id here), then linked to
-    ``resource_id`` via an ACTIVE membership, all within the caller's unit of
-    work. The resource is validated first, so an invalid target fails before any
-    source is written.
-
-    Args:
-        session: db session (transaction context)
-        user: the logged in User (recorded as creator)
-        sources: raw source data; none may carry an ``id``
-        resource_id: the resource to attach the new sources to
-
-    Returns:
-        The created OGFieldSources, each with its assigned id, in input order.
-
-    Raises:
-        SourceIntegrityError: if any source carries a non-None id.
-        ResourceNotFoundError: if ``resource_id`` does not exist.
-        ResourceIntegrityError: if the resource has been merged (repointed).
-    """
     supplied_ids = [src.id for src in sources if src.id is not None]
     if supplied_ids:
         raise SourceIntegrityError(
             f"Cannot create sources with client-supplied ids: {supplied_ids}"
         )
-    # Fail fast: validate the target before creating any source, so an invalid
-    # resource_id never leaves a source insert to roll back.
     with named_query("sources.create_and_attach"):
         resource = await _get_attachable_resource(session, resource_id)
         models = await _create_source_models(session, user, sources)
@@ -118,16 +126,6 @@ async def create_and_attach_source(
     source: OGFieldSource,
     resource_id: int,
 ) -> OGFieldSource:
-    """Create a single source and attach it to an existing resource.
-
-    Thin convenience wrapper over :func:`create_and_attach_sources` for the
-    common single-source path; see that function for full semantics.
-
-    Raises:
-        SourceIntegrityError: if ``source`` carries a non-None id.
-        ResourceNotFoundError: if ``resource_id`` does not exist.
-        ResourceIntegrityError: if the resource has been merged (repointed).
-    """
     [created] = await create_and_attach_sources(session, user, [source], resource_id)
     return created
 
@@ -190,12 +188,6 @@ async def _attach_source_models(
     src_models: Sequence[OilGasFieldSourceModel],
     user: User,
 ) -> None:
-    """Create ACTIVE memberships linking each source model to ``resource``.
-
-    The single place the attach paths (create, attach, create-and-attach) add
-    memberships, so it also refreshes the resource's read-model state in the
-    same transaction.
-    """
     already_attached = set(
         (
             await session.scalars(
@@ -230,7 +222,6 @@ async def attach_sources_to_resource(
     source_rows: Sequence[OGFieldSource],
     user: User,
 ) -> OGFieldResource:
-    """Link an OG field source to a resource via membership."""
     with named_query("sources.attach"):
         resource = await _get_attachable_resource(session, resource_id)
         if len(source_rows) < 1:
@@ -254,7 +245,6 @@ async def get_source(
     if model is None:
         raise SourceNotFoundError(f"No OG Field Source found for id `{id}`")
     if licensed_sources is not None and model.source not in licensed_sources:
-        # Hide existence of unlicensed source rows.
         raise SourceNotFoundError(f"No OG Field Source found for id `{id}`")
     return model.as_entity()
 
@@ -281,9 +271,27 @@ async def query(
     params: OGFieldQueryParams,
     licensed_sources: Collection[OGSISrcKey] | None = None,
 ) -> tuple[Sequence[OGFieldSource], int]:
-    """Filtered/sorted/paginated source records (id-ordered) plus total count."""
     stmt = base_source_query(params, licensed_sources)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
+    return await _source_page(session, params, stmt)
+
+
+async def search_sources(
+    session: AsyncSession,
+    params: OGFieldQueryParams,
+    licensed_sources: Collection[OGSISrcKey],
+) -> tuple[Sequence[OGFieldSource], int, dict[str, list[str]]]:
+    stmt = source_search_query(params, licensed_sources)
+    items, total = await _source_page(session, params, stmt)
+    matches = stmt.order_by(None).subquery()
+    with named_query("sources.filter_options"):
+        options = select(*(matches.c[key] for key in FILTER_OPTION_FIELDS)).distinct()
+        return items, total, collect_filter_options(await session.execute(options))
+
+
+async def _source_page(
+    session: AsyncSession, params: OGFieldQueryParams, stmt: Select[Any]
+) -> tuple[Sequence[OGFieldSource], int]:
+    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
     with named_query("sources.count"):
         total = (await session.scalar(count_stmt)) or 0
     stmt = stmt.limit(params.limit).offset(params.offset)

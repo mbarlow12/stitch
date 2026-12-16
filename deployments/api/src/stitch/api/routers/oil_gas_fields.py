@@ -1,6 +1,7 @@
 import logging
 from typing import Annotated
 
+import stitch.api.llm as llm
 from fastapi import APIRouter, Depends, HTTPException, Query
 from stitch.api.auth import (
     AuthenticatedUser,
@@ -13,6 +14,7 @@ from stitch.api.auth.permissions import (
     MERGE_CANDIDATE_REVIEW,
     RESOURCE_READ,
     RESOURCE_WRITE,
+    SERVICE_LLM_SUGGEST,
     SOURCE_READ_PERMISSIONS,
     SOURCE_WRITE,
 )
@@ -42,6 +44,13 @@ from stitch.api.entities import (
     OGFieldQueryParams,
     PaginatedResponse,
     SetFieldPriorityRequest,
+)
+from stitch.api.llm import AllowedSuggestionField
+from stitch.core.llm import (
+    AzureResponsesError,
+    FieldSuggestion,
+    LLMConfigurationError,
+    ModelOutputError,
 )
 from stitch.ogsi.model import (
     OGFieldDetailView,
@@ -84,8 +93,6 @@ async def get_all_resources(
     )
 
 
-# Must stay above GET /{id}: Starlette matches routes in declaration order, so a
-# later static path would be swallowed by the id route.
 @router.get("/filter-options", response_model=OGFieldFilterOptionsResponse)
 async def get_resource_filter_options(
     *,
@@ -188,7 +195,6 @@ async def link_all_merge_candidates(
     user: Annotated[AuthenticatedUser, Depends(require_user(MERGE_CANDIDATE_CREATE))],
     apply_merges: bool = True,
 ) -> LinkAllResponse:
-    """Queue every group of duplicate resources for review."""
     groups = await link_actions.match(
         session=uow.session,
         licensed_sources=licensed_sources(user.claims),
@@ -279,8 +285,6 @@ async def deny_merge_candidate(
 
 
 def _requested_resource_id(requested_id: int, resolved: OGFieldResource) -> int | None:
-    """The originally-requested id when the resolver returned a different resource
-    (i.e. the request was redirected through a merge); ``None`` otherwise."""
     return requested_id if resolved.id != requested_id else None
 
 
@@ -321,6 +325,38 @@ async def get_resource_detail(
 
 
 @router.get(
+    "/{id}/suggest",
+    response_model=FieldSuggestion,
+)
+async def suggest_field_value(
+    *,
+    uow: UnitOfWorkDep,
+    user: Annotated[
+        AuthenticatedUser, Depends(require_user(RESOURCE_READ, SERVICE_LLM_SUGGEST))
+    ],
+    id: int,
+    field: Annotated[AllowedSuggestionField, Query()],
+) -> FieldSuggestion:
+    try:
+        suggestions = await llm.og_suggest_missing_field_values(
+            session=uow.session,
+            resource_id=id,
+            fields=[field],
+            licensed_sources=licensed_sources(user.claims),
+        )
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except (AzureResponsesError, ModelOutputError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    if not suggestions:
+        raise HTTPException(
+            status_code=404, detail=f"`{field}` already has a value on this resource."
+        )
+    return suggestions[0]
+
+
+@router.get(
     "/{id}/fields/{field}/sources",
     response_model=list[OGFieldSourceValueView],
 )
@@ -339,11 +375,6 @@ async def get_field_source_values(
     )
 
 
-# Reordering rewrites the whole per-field override set, so a curator who cannot
-# read every source could otherwise clobber rankings for sources they can't see.
-# Require read access to *all* sources (not just this resource's) on top of write
-# -- matching the curator role in Auth0 -- so the write always acts on a complete
-# picture. (Scoped to this endpoint for now; other write actions to follow.)
 @router.put(
     "/{id}/fields/{field}/sources/priority",
     response_model=list[OGFieldSourceValueView],
@@ -415,12 +446,6 @@ async def create_and_attach_source(
     id: int,
     source: OGFieldSource,
 ) -> OGFieldSourceView:
-    """Create a new source and attach it to resource ``id`` in one step.
-
-    The source body must not carry an ``id`` (it is always created). Requires
-    both ``source:write`` (creating the source) and ``resource:write``
-    (managing the attachment).
-    """
     try:
         return await og_field_source_actions.create_and_attach_source(
             session=uow.session, user=user, source=source, resource_id=id

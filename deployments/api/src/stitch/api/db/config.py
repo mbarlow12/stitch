@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from functools import lru_cache
 from typing import Annotated
 
@@ -10,13 +11,13 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from stitch.observability import setup_sqlalchemy_tracing
+from stitch.core.observability import setup_sqlalchemy_tracing
 
 from stitch.api.observability import register_query_timing
 from stitch.api.settings import get_settings
 
 
-class UnitOfWork:
+class UnitOfWork(AbstractAsyncContextManager):
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]):
         self._session_factory = session_factory
         self._session: AsyncSession | None = None
@@ -60,10 +61,6 @@ def get_engine() -> AsyncEngine:
         slow_query_ms=settings.slow_query_ms,
         log_all_queries=settings.log_all_queries,
     )
-    # Per-query spans (separate from the aggregate timing listener above).
-    # get_engine is @lru_cache'd, so this instruments the engine once per
-    # process — SQLAlchemyInstrumentor is not safely re-entrant per engine.
-    # setup_sqlalchemy_tracing is a no-op when tracing is disabled.
     setup_sqlalchemy_tracing(engine.sync_engine, settings=settings)
     return engine
 

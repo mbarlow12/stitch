@@ -1,4 +1,3 @@
-"""Every route is wired to exactly the permissions it should require."""
 
 import inspect
 
@@ -10,6 +9,7 @@ from stitch.api.auth.permissions import (
     MERGE_CANDIDATE_REVIEW as MC_REVIEW,
     RESOURCE_READ,
     RESOURCE_WRITE,
+    SERVICE_LLM_SUGGEST,
     SOURCE_READ_ANY,
     SOURCE_READ_PERMISSIONS,
     SOURCE_WRITE,
@@ -33,6 +33,7 @@ EXPECTED: dict[tuple[str, str], frozenset[str] | None] = {
     ("POST", "/oil-gas-fields/merge-candidates/{id}/deny"): {MC_REVIEW},
     ("GET", "/oil-gas-fields/{id}"): {RESOURCE_READ},
     ("GET", "/oil-gas-fields/{id}/detail"): {RESOURCE_READ},
+    ("GET", "/oil-gas-fields/{id}/suggest"): {RESOURCE_READ, SERVICE_LLM_SUGGEST},
     ("GET", "/oil-gas-fields/{id}/fields/{field}/sources"): {RESOURCE_READ},
     ("PUT", "/oil-gas-fields/{id}/fields/{field}/sources/priority"): {
         RESOURCE_WRITE,

@@ -2,24 +2,19 @@
 name = "stitch-api"
 version = "0.1.0"
 description = "Add your description here"
-readme = "README.md"
 authors = [{ name = "Michael Barlow", email = "mbarlow@rmi.org" }]
 requires-python = ">=3.12.12"
 dependencies = [
   "alembic>=1.19.1",
   "fastapi[standard-no-fastapi-cloud-cli]>=0.162.0",
   "greenlet>=3.5.5",
-  "psycopg[binary]>=3.3.6",
-  # opentelemetry-sdk stays: the API imports `opentelemetry.trace` directly
-  # (request_logging) and its tests use opentelemetry.sdk. The OTLP exporter and
-  # the FastAPI/SQLAlchemy instrumentors now come transitively via
-  # stitch-observability (which owns tracing setup + instrumentation).
   "opentelemetry-sdk>=1.30.0",
+  "psycopg[binary]>=3.3.6",
   "pydantic-settings>=2.12.0",
   "sqlalchemy>=2.0.44",
-  "stitch-observability[asgi]",
   "stitch-ogsi",
   "auth0-fastapi-api>=1.0.0b9",
+  "rmi-stitch-core[asgi]==0.4.0",
 ]
 
 [build-system]
@@ -34,8 +29,9 @@ dev = [
   "pytest>=9.2.0",
   "pytest-anyio>=0.0.0",
   "aiosqlite>=0.21.0",
-  "httpx>=0.28.0",
   "polyfactory>=3.3.0",
+  "pytest-mock>=3.17.0",
+  "httpx>=0.28.1",
 ]
 
 [tool.pytest.ini_options]
@@ -46,5 +42,4 @@ python_functions = ["test_*"]
 addopts = ["-v", "--strict-markers", "--tb=short"]
 
 [tool.uv.sources]
-stitch-observability = { workspace = true }
 stitch-ogsi = { workspace = true }

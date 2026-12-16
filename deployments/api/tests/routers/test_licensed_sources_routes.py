@@ -1,11 +1,3 @@
-"""Route-level licensing: a caller never sees values from sources they can't read.
-
-One resource holds a ``wm`` source and a ``gem`` source. ``wm`` outranks ``gem``
-in the source priority, so with every source the resource shows the ``wm``
-name; a caller licensed for the public sources only (no ``wm``) must see the
-``gem`` name instead, through every read route.
-"""
-
 from httpx import AsyncClient
 import pytest
 
@@ -18,10 +10,6 @@ GEM_NAME = "Gem Public Name"
 
 @pytest.fixture
 async def seeded(client: AsyncClient, og_field_resource_factory, source_maker):
-    """Create the resource with every permission.
-
-    Returns the resource id and its source ids keyed by source.
-    """
     model = og_field_resource_factory.build(
         id=None,
         source_data=[
@@ -37,7 +25,6 @@ async def seeded(client: AsyncClient, og_field_resource_factory, source_maker):
     assert resp.status_code == 200, resp.text
     resource_id = resp.json()["id"]
 
-    # With every source, wm wins: hiding it below is what changes the name.
     assert (await _get(client, f"/oil-gas-fields/{resource_id}"))["name"] == WM_NAME
     detail = await _get(client, f"/oil-gas-fields/{resource_id}/detail")
     return resource_id, {s["source"]: s["id"] for s in detail["source_data"]}
@@ -45,11 +32,6 @@ async def seeded(client: AsyncClient, og_field_resource_factory, source_maker):
 
 @pytest.fixture
 def public_only(seeded, grant) -> None:
-    """Authenticate as a caller who can read the public sources, but not wm.
-
-    Depends on ``seeded`` so the resource is always created first, with every
-    permission.
-    """
     grant(
         {RESOURCE_READ} | {f"{SOURCE_READ_PREFIX}{s}" for s in PUBLIC_SOURCES},
         sub="test|public-only",
