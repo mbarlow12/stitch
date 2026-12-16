@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from stitch.api.observability import RequestTimingMiddleware, register_query_timing
 from stitch.api.observability import query_timing
 
-_REQUEST_LOGGER = "stitch.observability.request"
+_REQUEST_LOGGER = "stitch.core.observability.request"
 _SCENARIO_HEADER = "X-Stitch-Perf-Scenario"
 
 
