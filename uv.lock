@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12.12"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -11,6 +11,7 @@ resolution-markers = [
 members = [
     "stitch",
     "stitch-api",
+    "stitch-app",
     "stitch-client",
     "stitch-llm",
     "stitch-ogsi",
@@ -606,6 +607,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/36/b35747582fa4f1a5453f8f3002405dbac788e450cec7674dc2d204b6ccb5/greenlet-3.5.6-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:de9923832f2d8c1a5ecd8d7260465a6ca5a86888a0d129e3bd5cf0406d2fc5bf", size = 1702383, upload-time = "2026-09-14T14:35:58.143Z" },
     { url = "https://files.pythonhosted.org/packages/ed/69/6ec22ac9351e474d2a134d0ff9400dc80362d1c20f0721088ffffdfc205b/greenlet-3.5.6-cp315-cp315t-win_amd64.whl", hash = "sha256:2ab5f42ac6c238eb71770715e6e909ad9a1a92b6c681ccb64cd5a0f07edb953f", size = 331845, upload-time = "2026-09-14T14:27:41.723Z" },
     { url = "https://files.pythonhosted.org/packages/30/cf/697c051fd534e223461fb8b523890e21a24eeca229cd50624cff6f02fabd/greenlet-3.5.6-cp315-cp315t-win_arm64.whl", hash = "sha256:f9fe868463ec7e1363733af77e38a5fda3e9b63940337048c945d69e0c80ff24", size = 315070, upload-time = "2026-09-14T14:22:21.476Z" },
+]
+
+[[package]]
+name = "griffelib"
+version = "2.4.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/e2/0f5d8ed08766bc6dcd3eebf5a6623d83cbca33a6e4c90aef57156ce745ad/griffelib-2.4.1.tar.gz", hash = "sha256:40c028dd2e623f464423f0e11e3c553158f1cf4f1368239a370534d73e1407ff", size = 245153, upload-time = "2026-10-22T11:20:03.705Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/de/02/1156d5f5307f573b901b14373848b84e69ca6cab09169b8cc97d16a181f9/griffelib-2.4.1-py3-none-any.whl", hash = "sha256:76bc562f936ad1ce198d2cf6d0731bd5c92a7d934b69ef828ef22ee0ffdb62ce", size = 172983, upload-time = "2026-10-22T11:19:59.843Z" },
+]
+
+[package.optional-dependencies]
+faster = [
+    { name = "prune-source" },
 ]
 
 [[package]]
@@ -1286,6 +1301,19 @@ wheels = [
 ]
 
 [[package]]
+name = "prune-source"
+version = "0.1.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d6/f5/586c258ff0cf985cfaaf89eb9b3fc399ef8b989bd2aff9620925d6fbbede/prune_source-0.1.6.tar.gz", hash = "sha256:c97a989a443233ef456f3e1117eb136bbbac86dbebc1aef48cd6ec29aae27176", size = 17946, upload-time = "2026-10-06T10:25:21.064Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d7/54/89d15804fb3a43ad737596ed818bd3a18625193b2942763edc52cd4fe1c2/prune_source-0.1.6-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:8ef3ee0d3ff84c2709cd688096c5db103376c404a96b4779854601bd59e39ecb", size = 277598, upload-time = "2026-10-06T10:25:13.581Z" },
+    { url = "https://files.pythonhosted.org/packages/60/d9/3e306a5eddafb9515fabd4ce0ab8b0a0ede4119c4944a4379380c47b6884/prune_source-0.1.6-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:105ff43ef8a4b6aa79a04b7828d4f60f34832698ba571d0f7a5a1f886ceb8511", size = 271347, upload-time = "2026-10-06T10:25:15.169Z" },
+    { url = "https://files.pythonhosted.org/packages/36/d5/ded09a1629a9fa9a61370dd94a87808f112ae42d64a7d0fe3489ae301828/prune_source-0.1.6-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:df390920ed10f9267a3b6b6b624caadb5c4e32252c86121accdccbb95dbe72da", size = 282240, upload-time = "2026-10-06T10:25:16.603Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/1e/b0c187d786715bdcd0a045b5e0b97089881826f42eed7325ff02b44259b8/prune_source-0.1.6-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:71c005cbd051b30f11b63df3b11ceecabb692b2f33b634135d8a54858b3bf3e8", size = 290730, upload-time = "2026-10-06T10:25:18.263Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/75/fdb2870e2a8538c0e6e1392176db6d077c50719c14b9f62e9085e52cc8f5/prune_source-0.1.6-cp311-abi3-win_amd64.whl", hash = "sha256:a1bff69c5d051ec630fef49d738db585665fa8c4b6605782c4da83861ea9ec9e", size = 198360, upload-time = "2026-10-06T10:25:19.717Z" },
+]
+
+[[package]]
 name = "psycopg"
 version = "3.3.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1554,6 +1582,18 @@ wheels = [
 ]
 
 [[package]]
+name = "pytest-mock"
+version = "3.17.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/97/c2/28b9f5b955ff2bcd4727a6f768e2ca9b586cd7c37b95ea5f7b9b873ac7b3/pytest_mock-3.17.0.tar.gz", hash = "sha256:e36576e0985e01027e999891e7a966c67822d40c89ef1b4c8b6e22737e3590b4", size = 43064, upload-time = "2026-10-17T16:21:42.435Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e8/ea/47fbdc8f37410956fd445720e927589b1e2a47772c5f28109f0ce2fa26d9/pytest_mock-3.17.0-py3-none-any.whl", hash = "sha256:1b82aa4b37137248bd687055e109723debeb07b489de1565297dc9589c5f2d6b", size = 11248, upload-time = "2026-10-17T16:21:41.265Z" },
+]
+
+[[package]]
 name = "python-dotenv"
 version = "1.2.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1819,7 +1859,9 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "griffelib", extra = ["faster"] },
     { name = "pytest" },
+    { name = "rich" },
     { name = "ruff" },
 ]
 
@@ -1827,7 +1869,9 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "griffelib", extras = ["faster"], specifier = ">=2.4.1" },
     { name = "pytest", specifier = ">=9.2.0" },
+    { name = "rich", specifier = ">=15.0.0" },
     { name = "ruff", specifier = ">=0.17.3" },
 ]
 
@@ -1855,6 +1899,7 @@ dev = [
     { name = "polyfactory" },
     { name = "pytest" },
     { name = "pytest-anyio" },
+    { name = "pytest-mock" },
 ]
 
 [package.metadata]
@@ -1866,6 +1911,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = ">=1.30.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
     { name = "pydantic-settings", specifier = ">=2.12.0" },
+    { name = "rmi-stitch-core", specifier = ">=0.3.0,<0.5.0" },
     { name = "rmi-stitch-core", extras = ["asgi"], specifier = "==0.4.0" },
     { name = "sqlalchemy", specifier = ">=2.0.44" },
     { name = "stitch-ogsi", editable = "packages/stitch-ogsi" },
@@ -1874,11 +1920,17 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "aiosqlite", specifier = ">=0.21.0" },
-    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "polyfactory", specifier = ">=3.3.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-anyio", specifier = ">=0.0.0" },
+    { name = "pytest-mock", specifier = ">=3.17.0" },
 ]
+
+[[package]]
+name = "stitch-app"
+version = "0.1.0"
+source = { editable = "packages/stitch-app" }
 
 [[package]]
 name = "stitch-client"
@@ -1965,7 +2017,7 @@ dev = [
 requires-dist = [
     { name = "pydantic", specifier = ">=2.12.5" },
     { name = "pytest", specifier = ">=9.2.0" },
-    { name = "rmi-stitch-core", specifier = ">=0.2.0.dev2,<0.5.0" },
+    { name = "rmi-stitch-core", specifier = ">=0.3.0,<0.5.0" },
 ]
 
 [package.metadata.requires-dev]

@@ -1,3 +1,4 @@
+from stitch.api.llm import AllowedSuggestionField
 import logging
 from typing import Annotated
 
@@ -7,6 +8,8 @@ from stitch.api.auth import (
     AuthenticatedUser,
     licensed_sources,
     require_user,
+    require_auth,
+    TokenClaims,
 )
 from stitch.api.auth.permissions import (
     MERGE_CANDIDATE_CREATE,
@@ -17,6 +20,7 @@ from stitch.api.auth.permissions import (
     SERVICE_LLM_SUGGEST,
     SOURCE_READ_PERMISSIONS,
     SOURCE_WRITE,
+    SERVICE_LLM_SUGGEST,
 )
 from stitch.api.db import link_actions, merge_candidate_actions, og_field_source_actions
 from stitch.api.db import og_field_resource_actions as resource_actions
@@ -62,6 +66,12 @@ from stitch.ogsi.model import (
     OGFieldSourceValueView,
     OGFieldSourceView,
     OGFieldView,
+)
+from stitch.core.llm import (
+    AzureResponsesError,
+    LLMConfigurationError,
+    ModelOutputError,
+    FieldSuggestion,
 )
 
 logger = logging.getLogger(__name__)
@@ -327,13 +337,12 @@ async def get_resource_detail(
 @router.get(
     "/{id}/suggest",
     response_model=FieldSuggestion,
+    dependencies=[Depends(require_auth(RESOURCE_READ, SERVICE_LLM_SUGGEST))],
 )
 async def suggest_field_value(
     *,
     uow: UnitOfWorkDep,
-    user: Annotated[
-        AuthenticatedUser, Depends(require_user(RESOURCE_READ, SERVICE_LLM_SUGGEST))
-    ],
+    claims: TokenClaims,
     id: int,
     field: Annotated[AllowedSuggestionField, Query()],
 ) -> FieldSuggestion:
@@ -342,7 +351,7 @@ async def suggest_field_value(
             session=uow.session,
             resource_id=id,
             fields=[field],
-            licensed_sources=licensed_sources(user.claims),
+            licensed_sources=licensed_sources(claims),
         )
     except LLMConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
