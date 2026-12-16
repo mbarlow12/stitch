@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 import stitch.llm.main as main_module
 from stitch.llm.main import app
 
-_REQUEST_LOGGER = "stitch.observability.request"
+_REQUEST_LOGGER = "stitch.core.observability.request"
 
 
 @pytest.fixture

@@ -15,6 +15,7 @@ from stitch.ogsi.model import (
 )
 from stitch.ogsi.model.og_field import OilGasFieldBase
 from stitch.api.db.errors import ResourceIntegrityError
+from stitch.api.entities import FILTER_OPTION_FIELDS
 
 from .model import ResourceModel
 from .model.oil_gas_field_source_value import ATTRIBUTE_NAMES, materialize_value
@@ -27,6 +28,16 @@ type WinnerRow = tuple[str, Any, Any, Any, OGSISrcKey, int]
 
 OG_FIELD_SOURCE_VIEW_ADAPTER = TypeAdapter(OGFieldSourceView)
 OG_FIELD_SOURCE_ADAPTER = TypeAdapter(OGFieldSource)
+
+
+def collect_filter_options(rows: Iterable[Any]) -> dict[str, list[str]]:
+    options: dict[str, set[str]] = {field: set() for field in FILTER_OPTION_FIELDS}
+    for row in rows:
+        for field, values in options.items():
+            value = getattr(row, field)
+            if value is not None:
+                values.add(value)
+    return {field: sorted(values) for field, values in options.items()}
 
 
 def _view_and_provenance(

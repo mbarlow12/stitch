@@ -1,3 +1,50 @@
-from .app import app as stitch_api_v2
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
+from starlette.status import (
+    HTTP_400_BAD_REQUEST,
+    HTTP_404_NOT_FOUND,
+    HTTP_503_SERVICE_UNAVAILABLE,
+)
 
-__all__ = ["stitch_api_v2"]
+from stitch.api.db.errors import (
+    InvalidActionError,
+    ResourceIntegrityError,
+    ResourceNotFoundError,
+    SourceIntegrityError,
+    SourceNotFoundError,
+)
+
+from .oil_gas_fields import router as oil_gas_fields_router
+
+_ERROR_STATUS: dict[type[Exception], int] = {
+    InvalidActionError: HTTP_400_BAD_REQUEST,
+    ResourceIntegrityError: HTTP_400_BAD_REQUEST,
+    SourceIntegrityError: HTTP_400_BAD_REQUEST,
+    ResourceNotFoundError: HTTP_404_NOT_FOUND,
+    SourceNotFoundError: HTTP_404_NOT_FOUND,
+}
+
+
+async def _domain_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=_ERROR_STATUS[type(exc)], content={"detail": str(exc)}
+    )
+
+
+async def _db_unavailable_handler(
+    _request: Request, _exc: OperationalError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Database unavailable."},
+    )
+
+
+def create_v2_app() -> FastAPI:
+    application = FastAPI(title="Stitch API", version="2")
+    application.include_router(oil_gas_fields_router)
+    for error_type in _ERROR_STATUS:
+        application.add_exception_handler(error_type, _domain_error_handler)
+    application.add_exception_handler(OperationalError, _db_unavailable_handler)
+    return application

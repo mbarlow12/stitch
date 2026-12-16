@@ -76,7 +76,6 @@ class PaginatedResponse[T](BaseModel):
     total_count: int
     page: int
     page_size: int
-    filter_options: OGFieldFilterOptionsResponse
 
     @computed_field
     @property
@@ -125,7 +124,13 @@ class OGFieldSortParams(BaseModel):
     sort_order: Literal["asc", "desc"] = "asc"
 
 
-class OGFieldQueryParams(PaginationParams, OGFieldFilterParams, OGFieldSortParams):
+class OGFieldResourceQueryParams(
+    PaginationParams, OGFieldFilterParams, OGFieldSortParams
+):
+    pass
+
+
+class OGFieldQueryParams(OGFieldResourceQueryParams):
     source: list[OGSISrcKey] = Field(default_factory=lambda: list(OGSI_SOURCE_DEFAULT))
 
 

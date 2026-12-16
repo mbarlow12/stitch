@@ -110,7 +110,8 @@ def grant(
 @pytest.fixture(autouse=True)
 def reset_dependency_overrides():
     yield
-    app.dependency_overrides = {}
+    # clear() rather than rebind: the mounted v2 app shares this dict.
+    app.dependency_overrides.clear()
     get_auth_provider.cache_clear()
     get_settings.cache_clear()
 

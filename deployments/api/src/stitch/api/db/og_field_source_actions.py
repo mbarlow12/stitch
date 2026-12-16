@@ -1,6 +1,7 @@
 from collections.abc import Collection, Sequence
+from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 
 from stitch.api.db.config import AsyncSession
 from stitch.api.db.errors import (
@@ -9,8 +10,7 @@ from stitch.api.db.errors import (
     SourceIntegrityError,
     SourceNotFoundError,
 )
-from stitch.api.db.utils import partition_by_id_none
-from stitch.api.entities import OGFieldQueryParams, User
+from stitch.api.entities import FILTER_OPTION_FIELDS, OGFieldQueryParams, User
 from stitch.api.observability.context import named_query
 from stitch.ogsi.model import OGFieldSource, OGFieldResource
 from stitch.ogsi.model.types import OGSISrcKey
@@ -20,11 +20,13 @@ from .model import (
     ResourceModel,
     MembershipModel,
 )
-from .queries import (
-    base_source_query,
-)
+from .queries import base_source_query, source_search_query
 from .read_model.state import lock_resources, refresh_resource_state
-from .utils import resource_model_to_entity
+from .utils import (
+    collect_filter_options,
+    partition_by_id_none,
+    resource_model_to_entity,
+)
 
 
 async def create_source(
@@ -54,6 +56,50 @@ async def _get_attachable_resource(
             f"(id: `{resource_id}`, repointed to: `{resource.repointed_id}`)."
         )
     return resource
+
+
+async def add_sources(
+    session: AsyncSession,
+    user: User,
+    source_data: Sequence[int | OGFieldSource],
+    licensed_sources: Collection[OGSISrcKey],
+    resource_id: int | None = None,
+) -> int:
+    if resource_id is None:
+        resource = ResourceModel.create(created_by=user)
+        session.add(resource)
+        await session.flush()
+    else:
+        resource = await _get_attachable_resource(session, resource_id)
+
+    ids = [entry for entry in source_data if isinstance(entry, int)]
+    new = [entry for entry in source_data if not isinstance(entry, int)]
+    models: list[OilGasFieldSourceModel] = []
+    if ids:
+        if len(ids) != len(set(ids)):
+            raise SourceIntegrityError("source_data contains duplicate source IDs.")
+        # Serialize attachments even when the target resources are different.
+        source = OilGasFieldSourceModel
+        locked = await session.scalars(
+            select(source)
+            .where(source.id.in_(ids), source.source.in_(licensed_sources))
+            .order_by(source.id)
+            .with_for_update()
+        )
+        models.extend(locked)
+        if len(models) != len(ids):
+            raise SourceNotFoundError("One or more sources were not found.")
+        attached = await session.scalar(
+            select(MembershipModel.source_pk)
+            .where(MembershipModel.source_pk.in_(ids))
+            .limit(1)
+        )
+        if attached is not None:
+            raise SourceIntegrityError(f"Source {attached} already has a membership.")
+
+    models.extend(await _create_source_models(session, user, new))
+    await _attach_source_models(session, resource, models, user)
+    return resource.id
 
 
 async def create_and_attach_sources(
@@ -226,7 +272,26 @@ async def query(
     licensed_sources: Collection[OGSISrcKey] | None = None,
 ) -> tuple[Sequence[OGFieldSource], int]:
     stmt = base_source_query(params, licensed_sources)
-    count_stmt = select(func.count()).select_from(stmt.subquery())
+    return await _source_page(session, params, stmt)
+
+
+async def search_sources(
+    session: AsyncSession,
+    params: OGFieldQueryParams,
+    licensed_sources: Collection[OGSISrcKey],
+) -> tuple[Sequence[OGFieldSource], int, dict[str, list[str]]]:
+    stmt = source_search_query(params, licensed_sources)
+    items, total = await _source_page(session, params, stmt)
+    matches = stmt.order_by(None).subquery()
+    with named_query("sources.filter_options"):
+        options = select(*(matches.c[key] for key in FILTER_OPTION_FIELDS)).distinct()
+        return items, total, collect_filter_options(await session.execute(options))
+
+
+async def _source_page(
+    session: AsyncSession, params: OGFieldQueryParams, stmt: Select[Any]
+) -> tuple[Sequence[OGFieldSource], int]:
+    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
     with named_query("sources.count"):
         total = (await session.scalar(count_stmt)) or 0
     stmt = stmt.limit(params.limit).offset(params.offset)

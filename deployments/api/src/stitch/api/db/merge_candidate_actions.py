@@ -196,13 +196,15 @@ def _candidate_to_detail_view(
 
 
 async def _load_candidate_model(
-    session: AsyncSession, candidate_id: int
+    session: AsyncSession, candidate_id: int, *, for_update: bool = False
 ) -> MergeCandidateModel:
     stmt = (
         select(MergeCandidateModel)
         .options(selectinload(MergeCandidateModel.items))
         .where(MergeCandidateModel.id == candidate_id)
     )
+    if for_update:
+        stmt = stmt.with_for_update()
     model = await session.scalar(stmt)
     if model is None:
         raise ResourceNotFoundError(
@@ -270,6 +272,30 @@ def _candidate_search_condition(q: str, permission_mask: int) -> ColumnElement[b
             )
         ),
     )
+
+
+async def all_merge_candidates(
+    session: AsyncSession,
+    licensed_sources: Collection[OGSISrcKey],
+    resource_id: int | None = None,
+) -> list[MergeCandidateListItemView]:
+    candidate = MergeCandidateModel
+    name = _candidate_name_column(profile_mask(licensed_sources))
+    stmt = (
+        select(candidate, name)
+        .options(selectinload(candidate.items))
+        .order_by(candidate.created.desc(), candidate.id.desc())
+    )
+    if resource_id is not None:
+        stmt = stmt.where(
+            or_(
+                candidate.merged_resource_id == resource_id,
+                candidate.items.any(MergeCandidateItemModel.resource_id == resource_id),
+            )
+        )
+    with named_query("merge_candidates.list"):
+        rows = await session.execute(stmt)
+        return [_candidate_to_list_item_view(model, name) for model, name in rows]
 
 
 async def list_merge_candidates(
@@ -375,11 +401,12 @@ async def get_merge_candidate(
     return _candidate_to_detail_view(candidate, name, compare)
 
 
-async def create_merge_candidate(
+async def _validate_group(
     session: AsyncSession,
-    user: User,
     request: MergeCandidateCreateRequest,
-) -> MergeCandidateView:
+    *,
+    replacing_id: int | None = None,
+) -> tuple[list[int], str]:
     resource_ids = _normalize_resource_ids(request.resource_ids)
     with named_query("merge_candidates.create.load_resources"):
         await _load_mergeable_resources(session, resource_ids)
@@ -391,7 +418,7 @@ async def create_merge_candidate(
             .options(selectinload(MergeCandidateModel.items))
             .where(MergeCandidateModel.fingerprint == fingerprint)
         )
-    if existing is not None:
+    if existing is not None and existing.id != replacing_id:
         if existing.status == MergeCandidateStatus.PENDING:
             raise InvalidActionError(
                 f"A pending merge candidate already exists for resources {resource_ids}."
@@ -404,6 +431,15 @@ async def create_merge_candidate(
             f"An approved merge candidate already exists for resources {resource_ids}."
         )
 
+    return resource_ids, fingerprint
+
+
+async def create_merge_candidate(
+    session: AsyncSession,
+    user: User,
+    request: MergeCandidateCreateRequest,
+) -> MergeCandidateView:
+    resource_ids, fingerprint = await _validate_group(session, request)
     with named_query("merge_candidates.create.persist"):
         candidate = MergeCandidateModel.create(created_by=user, fingerprint=fingerprint)
         session.add(candidate)
@@ -422,6 +458,52 @@ async def create_merge_candidate(
         await session.flush()
         await session.refresh(candidate, ["items"])
     return _candidate_to_view(candidate)
+
+
+async def replace_merge_candidate(
+    session: AsyncSession,
+    user: User,
+    candidate_id: int,
+    request: MergeCandidateCreateRequest,
+) -> MergeCandidateView:
+    candidate = await _load_candidate_model(session, candidate_id, for_update=True)
+    if candidate.status != MergeCandidateStatus.PENDING:
+        raise InvalidActionError(f"Merge candidate {candidate_id} is not pending.")
+    resource_ids, fingerprint = await _validate_group(
+        session, request, replacing_id=candidate.id
+    )
+    if resource_ids == _ordered_resource_ids(candidate):
+        return _candidate_to_view(candidate)
+
+    # Flush removals first: retained members have unique (candidate, resource) pairs.
+    candidate.items.clear()
+    await session.flush()
+    candidate.items = [
+        MergeCandidateItemModel(resource_id=rid, position=position)
+        for position, rid in enumerate(resource_ids)
+    ]
+    candidate.fingerprint = fingerprint
+    candidate.last_updated_by_id = user.id
+    candidate.updated = datetime.now(timezone.utc)
+    await session.flush()
+    return _candidate_to_view(candidate)
+
+
+async def pending_candidate_id(
+    session: AsyncSession, constituents: Sequence[int]
+) -> int:
+    ids = _normalize_resource_ids(constituents)
+    candidate_id = await session.scalar(
+        select(MergeCandidateModel.id)
+        .where(
+            MergeCandidateModel.fingerprint == _fingerprint(ids),
+            MergeCandidateModel.status == MergeCandidateStatus.PENDING,
+        )
+        .with_for_update()
+    )
+    if candidate_id is None:
+        raise InvalidActionError(f"No pending merge candidate for resources {ids}.")
+    return candidate_id
 
 
 async def create_merge_candidates_bulk(
@@ -548,7 +630,7 @@ async def deny_merge_candidate(
     request: MergeCandidateReviewRequest | None = None,
 ) -> MergeCandidateView:
     with named_query("merge_candidates.deny.load"):
-        candidate = await _load_candidate_model(session, candidate_id)
+        candidate = await _load_candidate_model(session, candidate_id, for_update=True)
     if candidate.status != MergeCandidateStatus.PENDING:
         raise InvalidActionError(
             f"Merge candidate {candidate_id} is not pending; current status={candidate.status}."

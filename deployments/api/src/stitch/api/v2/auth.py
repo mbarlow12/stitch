@@ -16,7 +16,6 @@ from stitch.api.db.model.user import User as UserModel
 from stitch.api.settings import get_settings
 
 from . import permissions as permissions
-from .permissions import licensed_sources
 from .typings import AuthenticatedUser, AuthProvider, TokenClaims
 
 logger = logging.getLogger(__name__)
@@ -30,7 +29,6 @@ __all__ = [
     "StaticAuthProvider",
     "TokenClaims",
     "get_auth_provider",
-    "licensed_sources",
     "permissions",
     "require_auth",
     "require_user",
