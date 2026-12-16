@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from starlette.status import (
@@ -6,7 +6,6 @@ from starlette.status import (
     HTTP_404_NOT_FOUND,
     HTTP_503_SERVICE_UNAVAILABLE,
 )
-
 from stitch.api.db.errors import (
     InvalidActionError,
     ResourceIntegrityError,
@@ -15,7 +14,7 @@ from stitch.api.db.errors import (
     SourceNotFoundError,
 )
 
-from .oil_gas_fields import router as oil_gas_fields_router
+from .routers import og_field_merge_router, og_field_router, og_field_source_router
 
 _ERROR_STATUS: dict[type[Exception], int] = {
     InvalidActionError: HTTP_400_BAD_REQUEST,
@@ -43,7 +42,13 @@ async def _db_unavailable_handler(
 
 def create_v2_app() -> FastAPI:
     application = FastAPI(title="Stitch API", version="2")
-    application.include_router(oil_gas_fields_router)
+    router = APIRouter(
+        prefix="/oil-gas-fields", responses={404: {"description": "Not found"}}
+    )
+    router.include_router(og_field_source_router, prefix="/sources")
+    router.include_router(og_field_merge_router, prefix="/merges")
+    router.include_router(og_field_router)
+    application.include_router(router)
     for error_type in _ERROR_STATUS:
         application.add_exception_handler(error_type, _domain_error_handler)
     application.add_exception_handler(OperationalError, _db_unavailable_handler)

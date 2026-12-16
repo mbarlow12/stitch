@@ -1,15 +1,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-
-from stitch.api.db import og_field_source_actions as source_actions
-from stitch.api.db.config import UnitOfWorkDep
-from stitch.api.db.utils import OG_FIELD_SOURCE_VIEW_ADAPTER
-from stitch.api.entities import OGFieldFilterOptionsResponse, OGFieldQueryParams
+from stitch.api.entities import OGFieldQueryParams
 from stitch.api.v2.auth import require_auth, require_user
 from stitch.api.v2.entities import SearchPage
 from stitch.api.v2.ogsi.visibility import visible_values
 from stitch.api.v2.permissions import SOURCE_READ_ANY, SOURCE_WRITE
+from stitch.api.v2.persistence import PersistenceDep
 from stitch.api.v2.typings import AuthenticatedUser, TokenClaims
 from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
 
@@ -21,39 +18,28 @@ SourceReader = Annotated[TokenClaims, Depends(require_auth(SOURCE_READ_ANY))]
 @router.post("/")
 async def create_source(
     source: OGFieldSource,
-    uow: UnitOfWorkDep,
+    persistence: PersistenceDep,
     user: Annotated[AuthenticatedUser, Depends(require_user(SOURCE_WRITE))],
 ) -> OGFieldSourceView:
-    saved = await source_actions.create_source(uow.session, user, source)
-    return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(saved)
+    return await persistence.sources.create(user, source)
 
 
 @router.get("/")
 async def query_sources(
-    uow: UnitOfWorkDep,
+    persistence: PersistenceDep,
     claims: SourceReader,
     params: Annotated[OGFieldQueryParams, Query()],
 ) -> SearchPage[OGFieldSourceView]:
-    items, total, options = await source_actions.search_sources(
-        uow.session, params, visible_values(claims)
-    )
-    return SearchPage(
-        items=[OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(item) for item in items],
-        total_count=total,
-        page=params.page,
-        page_size=params.page_size,
-        filter_options=OGFieldFilterOptionsResponse.model_validate(options),
-    )
+    return await persistence.sources.query(params, visible_values(claims))
 
 
 @router.get("/{id}")
 async def get_source_by_id(
     id: int,
-    uow: UnitOfWorkDep,
+    persistence: PersistenceDep,
     claims: SourceReader,
     include_source_record: bool = False,
 ) -> OGFieldSourceView | OGFieldSource:
-    source = await source_actions.get_source(uow.session, id, visible_values(claims))
-    if include_source_record:
-        return source
-    return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(source)
+    return await persistence.sources.get(
+        id, visible_values(claims), include_source_record=include_source_record
+    )

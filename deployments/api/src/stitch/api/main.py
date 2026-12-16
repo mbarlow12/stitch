@@ -89,8 +89,6 @@ _tracer_provider = configure_tracing(
 )
 app = create_app(settings, tracer_provider=_tracer_provider)
 
-app.mount("/v2", stitch_api_v2)
-
 if _tracer_provider is not None:
     instrument_httpx()
     instrument_httpx2()
