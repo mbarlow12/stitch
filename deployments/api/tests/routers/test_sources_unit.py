@@ -1,4 +1,3 @@
-
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -9,7 +8,6 @@ from tests.utils import make_source_record
 
 
 class TestQuerySourcesUnit:
-
     @pytest.mark.anyio
     async def test_returns_paginated_response(self, client, mock_uow):
         with patch("stitch.api.v2.persistence.sqlalchemy.sources") as mock_repo:

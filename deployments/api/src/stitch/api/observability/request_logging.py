@@ -1,4 +1,3 @@
-
 from stitch.core.observability.middleware import RequestContextMiddleware
 
 from .context import db_stats_var, new_db_stats

@@ -1,4 +1,3 @@
-
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -159,8 +158,6 @@ async def review_merge(
     request: MergeReviewRequest,
 ) -> MergeCandidateView:
     return await persistence.merges.review(id, user, request)
-
-
 
 
 @router.get("/{id}", response_model=OGFieldDetailView)

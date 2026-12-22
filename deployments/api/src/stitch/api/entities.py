@@ -25,8 +25,6 @@ class Timestamped(BaseModel):
     updated: datetime = Field(default_factory=datetime.now)
 
 
-
-
 class User(BaseModel):
     id: int = Field(...)
     sub: str = Field(...)
@@ -95,7 +93,6 @@ SortableField = Literal[
 
 
 class OGFieldFilterParams(BaseModel):
-
     q: str | None = None
     id: int | None = None
     name: str | None = None
@@ -126,7 +123,6 @@ class OGFieldQueryParams(OGFieldResourceQueryParams):
 
 
 class OGFieldFilterOptionsResponse(BaseModel):
-
     basin: list[str]
     country: list[str]
     field_status: list[str]
@@ -153,7 +149,6 @@ class MergeCandidateReviewRequest(BaseModel):
 
 
 class SetFieldPriorityRequest(BaseModel):
-
     ordered_source_pks: list[int]
 
 
@@ -172,12 +167,10 @@ class MergeCandidateView(BaseModel):
 
 
 class MergeCandidateListItemView(MergeCandidateView):
-
     name: str | None = None
 
 
 class MergeCandidateFilterParams(BaseModel):
-
     status: list[MergeCandidateStatus] | None = None
     q: str | None = None
 
@@ -194,17 +187,14 @@ class MergeCandidateQueryParams(
 
 
 class MergeCandidatePage(PaginatedResponse[MergeCandidateListItemView]):
-
     status_counts: dict[MergeCandidateStatus, int]
 
 
 class ComparisonValueView(OGFieldSourceValueView):
-
     resource_id: int
 
 
 class FieldComparisonView(BaseModel):
-
     field: str
     status: Literal["match", "different"]
     values: list[ComparisonValueView]
@@ -215,7 +205,6 @@ class MergeCandidateDetailView(MergeCandidateListItemView):
 
 
 class MergeReviewRequest(BaseModel):
-
     model_config = ConfigDict(extra="forbid")
 
     status: Literal[MergeCandidateStatus.APPROVED, MergeCandidateStatus.DENIED]
@@ -223,7 +212,6 @@ class MergeReviewRequest(BaseModel):
 
 
 class MergeSuggestions(BaseModel):
-
     groups: list[list[int]]
     already_queued: int
 

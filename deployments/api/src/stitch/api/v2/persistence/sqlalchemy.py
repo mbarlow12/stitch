@@ -137,7 +137,6 @@ class SQLAlchemyResourceRepository:
         resource = await resources.get_resolved(self._session, id, visibility)
         return llm.OGFieldSuggestable(**resource_to_detail_view(resource).model_dump())
 
-
     async def get(self, id: int, visibility: frozenset[Visibility]) -> ResourceDetail:
         resource = await resources.get_resolved(self._session, id, visibility)
         detail = resource_to_detail_view(
@@ -231,7 +230,6 @@ class SQLAlchemySourceRepository:
         return await sources.get_source_detail(
             session=self._session, id=id, licensed_sources=visibility
         )
-
 
     async def create(
         self, user: AuthenticatedUser, source: OGFieldSource
@@ -333,7 +331,6 @@ class SQLAlchemyMergeRepository:
             candidate_id=id,
             request=live.MergeCandidateReviewRequest(review_notes=request.review_notes),
         )
-
 
     async def create(self, user: AuthenticatedUser, request: MergeCreate) -> Merge:
         created = await merges.create_merge_candidate(self._session, user, request)

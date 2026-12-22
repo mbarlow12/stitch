@@ -1,4 +1,3 @@
-
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -11,7 +10,6 @@ from tests.factories import ResourceCreateFactory, SourceFactory
 
 
 class TestGetResourceUnit:
-
     @pytest.mark.anyio
     async def test_returns_resource_when_found(
         self,
@@ -55,7 +53,6 @@ class TestGetResourceUnit:
 
 
 class TestCreateResourceUnit:
-
     @pytest.mark.anyio
     async def test_creates_resource_with_user(
         self,
@@ -121,7 +118,6 @@ class TestCreateResourceUnit:
 
 
 class TestGetAllResourcesUnit:
-
     @pytest.mark.anyio
     async def test_returns_paginated_response(
         self,
@@ -170,7 +166,6 @@ class TestGetAllResourcesUnit:
 
 
 class TestListResourcesMultiValueFiltersUnit:
-
     @pytest.mark.anyio
     async def test_repeated_filter_param_keeps_every_value(self, client, mock_uow):
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
@@ -195,7 +190,6 @@ class TestListResourcesMultiValueFiltersUnit:
 
 
 class TestGetResourceFilterOptionsUnit:
-
     @pytest.mark.anyio
     async def test_returns_filter_options(self, client, mock_uow):
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
