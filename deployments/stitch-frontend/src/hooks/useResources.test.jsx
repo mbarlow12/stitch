@@ -142,52 +142,47 @@ describe("useResourceFilterOptions", () => {
     field_status: ["producing"],
   };
 
-  function hasSelection(filters = {}) {
-    return Object.values(filters).some((values) => values.length > 0);
-  }
-
-  function spyOnFilterOptions() {
-    return vi
-      .spyOn(apiModule, "getResourceFilterOptions")
-      .mockImplementation((_config, _fetcher, _endpoint, { filters } = {}) =>
-        Promise.resolve(hasSelection(filters) ? FILTERED : UNFILTERED),
-      );
-  }
-
   it("keeps the unfiltered values for a field the user has selected in", async () => {
-    spyOnFilterOptions();
+    const spy = vi
+      .spyOn(apiModule, "getResources")
+      .mockResolvedValue({ items: [], filter_options: UNFILTERED });
     const { wrapper } = createWrapper();
 
     const { result } = renderHook(
       () =>
         useResourceFilterOptions("oil-gas-fields", {
           filters: { country: ["CAN"], field_status: [] },
+          listOptions: FILTERED,
         }),
       { wrapper },
     );
 
     await vi.waitFor(() =>
-      expect(result.current.data).toEqual({
+      expect(result.current).toEqual({
         country: UNFILTERED.country,
         field_status: FILTERED.field_status,
       }),
     );
+    expect(spy.mock.calls[0][3]).toMatchObject({ page_size: 1, filters: {} });
   });
 
-  it("makes a single request while nothing is selected", async () => {
-    const spy = spyOnFilterOptions();
+  it("makes no request of its own while nothing is selected", async () => {
+    const spy = vi.spyOn(apiModule, "getResources");
+    spy.mockClear();
     const { wrapper } = createWrapper();
 
     const { result } = renderHook(
       () =>
         useResourceFilterOptions("oil-gas-fields", {
           filters: { country: [], field_status: [] },
+          listOptions: UNFILTERED,
         }),
       { wrapper },
     );
-    await vi.waitFor(() => expect(result.current.data).toEqual(UNFILTERED));
+    await act(async () => {});
 
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(result.current).toEqual(UNFILTERED);
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

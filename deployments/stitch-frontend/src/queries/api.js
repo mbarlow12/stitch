@@ -31,29 +31,6 @@ export async function getResources(
   return await response.json();
 }
 
-export async function getResourceFilterOptions(
-  config,
-  fetcher,
-  endpoint = "resources",
-  { filters = {}, q } = {},
-) {
-  const query = appendFilterParams(
-    new URLSearchParams(),
-    filters,
-    q,
-  ).toString();
-  const url = `${config.apiV2BaseUrl}/${endpoint}/filter-options${
-    query ? `?${query}` : ""
-  }`;
-  const response = await fetcher(url);
-  if (!response.ok) {
-    const error = new Error(`HTTP error! status: ${response.status}`);
-    error.status = response.status;
-    throw error;
-  }
-  return await response.json();
-}
-
 export async function getResourceDetail(
   config,
   id,

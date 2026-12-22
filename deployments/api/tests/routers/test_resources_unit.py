@@ -117,6 +117,16 @@ class TestCreateResourceUnit:
         assert response.status_code == 422
 
 
+FILTER_OPTIONS = {
+    "basin": ["Permian"],
+    "country": ["CAN", "USA"],
+    "field_status": [],
+    "primary_hydrocarbon_group": [],
+    "region": ["North America"],
+    "state_province": ["Alberta", "Texas"],
+}
+
+
 class TestGetAllResourcesUnit:
     @pytest.mark.anyio
     async def test_returns_paginated_response(
@@ -135,6 +145,7 @@ class TestGetAllResourcesUnit:
 
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=(list_items, 3))
+            mock_repo.filter_options = AsyncMock(return_value=FILTER_OPTIONS)
 
             response = await client.get("/oil-gas-fields")
 
@@ -144,6 +155,7 @@ class TestGetAllResourcesUnit:
         assert data["page"] == 1
         assert data["page_size"] == 50
         assert len(data["items"]) == 3
+        assert data["filter_options"] == FILTER_OPTIONS
 
     @pytest.mark.anyio
     async def test_passes_pagination_params(
@@ -154,6 +166,7 @@ class TestGetAllResourcesUnit:
 
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
+            mock_repo.filter_options = AsyncMock(return_value=FILTER_OPTIONS)
 
             response = await client.get("/oil-gas-fields?page=2&page_size=10")
 
@@ -170,6 +183,7 @@ class TestListResourcesMultiValueFiltersUnit:
     async def test_repeated_filter_param_keeps_every_value(self, client, mock_uow):
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
+            mock_repo.filter_options = AsyncMock(return_value=FILTER_OPTIONS)
 
             response = await client.get("/oil-gas-fields?country=NOR&country=SAU")
 
@@ -182,6 +196,7 @@ class TestListResourcesMultiValueFiltersUnit:
 
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
+            mock_repo.filter_options = AsyncMock(return_value=FILTER_OPTIONS)
 
             response = await client.get("/oil-gas-fields?country=NOR")
 
@@ -189,104 +204,25 @@ class TestListResourcesMultiValueFiltersUnit:
         assert mock_repo.query.call_args.kwargs["params"].country == ["NOR"]
 
 
-class TestGetResourceFilterOptionsUnit:
+class TestListResourcesFilterOptionsUnit:
     @pytest.mark.anyio
-    async def test_returns_filter_options(self, client, mock_uow):
-        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
-            mock_repo.filter_options = AsyncMock(
-                return_value=dict(
-                    basin=["Permian"],
-                    country=["CAN", "USA"],
-                    field_status=[],
-                    primary_hydrocarbon_group=[],
-                    region=["North America"],
-                    state_province=["Alberta", "Texas"],
-                )
-            )
-
-            response = await client.get("/oil-gas-fields/filter-options")
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "basin": ["Permian"],
-            "country": ["CAN", "USA"],
-            "field_status": [],
-            "primary_hydrocarbon_group": [],
-            "region": ["North America"],
-            "state_province": ["Alberta", "Texas"],
-        }
-
-    @pytest.mark.anyio
-    async def test_passes_licensed_sources(
-        self,
-        client,
-        mock_uow,
+    async def test_options_use_the_lists_filters_and_licensed_sources(
+        self, client, mock_uow
     ):
         with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
-            mock_repo.filter_options = AsyncMock(
-                return_value=dict(
-                    basin=[],
-                    country=["CAN", "USA"],
-                    field_status=[],
-                    primary_hydrocarbon_group=[],
-                    region=[],
-                    state_province=[],
-                )
-            )
-
-            response = await client.get("/oil-gas-fields/filter-options")
-
-        assert response.status_code == 200
-        mock_repo.filter_options.assert_awaited_once()
-        call_kwargs = mock_repo.filter_options.call_args.kwargs
-        assert call_kwargs["licensed_sources"] == frozenset(
-            {"rmi", "gem", "wm", "ccr", "alb", "bc", "nor", "llm"}
-        )
-
-    @pytest.mark.anyio
-    async def test_passes_filter_params(self, client, mock_uow):
-
-        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
-            mock_repo.filter_options = AsyncMock(
-                return_value=dict(
-                    basin=[],
-                    country=[],
-                    field_status=[],
-                    primary_hydrocarbon_group=[],
-                    region=[],
-                    state_province=[],
-                )
-            )
+            mock_repo.query = AsyncMock(return_value=([], 0))
+            mock_repo.filter_options = AsyncMock(return_value=FILTER_OPTIONS)
 
             response = await client.get(
-                "/oil-gas-fields/filter-options"
+                "/oil-gas-fields"
                 "?country=NOR&country=SAU&state_province=Alberta&q=ghawar"
             )
 
         assert response.status_code == 200
-        params = mock_repo.filter_options.call_args.kwargs["params"]
-        assert params.country == ["NOR", "SAU"]
-        assert params.state_province == ["Alberta"]
-        assert params.q == "ghawar"
-
-    @pytest.mark.anyio
-    async def test_no_query_string_still_works(self, client, mock_uow):
-
-        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
-            mock_repo.filter_options = AsyncMock(
-                return_value=dict(
-                    basin=[],
-                    country=[],
-                    field_status=[],
-                    primary_hydrocarbon_group=[],
-                    region=[],
-                    state_province=[],
-                )
-            )
-
-            response = await client.get("/oil-gas-fields/filter-options")
-
-        assert response.status_code == 200
-        params = mock_repo.filter_options.call_args.kwargs["params"]
-        assert params.country is None
-        assert params.q is None
+        call_kwargs = mock_repo.filter_options.call_args.kwargs
+        assert call_kwargs["params"].country == ["NOR", "SAU"]
+        assert call_kwargs["params"].state_province == ["Alberta"]
+        assert call_kwargs["params"].q == "ghawar"
+        assert call_kwargs["licensed_sources"] == frozenset(
+            {"rmi", "gem", "wm", "ccr", "alb", "bc", "nor", "llm"}
+        )

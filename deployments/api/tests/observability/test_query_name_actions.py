@@ -67,20 +67,9 @@ class TestEndpointQueryLabels:
         assert response.status_code == 200, response.text
 
         _assert_labels(
-            captured_query_events, {"resources.count", "resources.list_page"}
+            captured_query_events,
+            {"resources.count", "resources.list_page", "resources.filter_options"},
         )
-        assert _labeled_statements_use_read_model(captured_query_events)
-
-    @pytest.mark.anyio
-    async def test_filter_options_endpoint_labels(
-        self,
-        client: AsyncClient,
-        captured_query_events: list[dict],
-    ):
-        response = await client.get("/oil-gas-fields/filter-options")
-        assert response.status_code == 200, response.text
-
-        _assert_labels(captured_query_events, {"resources.filter_options"})
         assert _labeled_statements_use_read_model(captured_query_events)
 
     @pytest.mark.anyio

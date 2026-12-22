@@ -4,8 +4,6 @@ from typing import Protocol
 from stitch.api import entities as live
 from stitch.api import llm
 from stitch.api.entities import (
-    OGFieldFilterOptionsResponse,
-    OGFieldFilterParams,
     OGFieldQueryParams,
     OGFieldResourceQueryParams,
     PaginatedResponse,
@@ -30,7 +28,6 @@ from stitch.api.v2.ogsi.visibility import Visibility
 from stitch.api.v2.typings import AuthenticatedUser
 from stitch.ogsi.model import (
     OGFieldDetailView,
-    OGFieldListItemView,
     OGFieldName,
     OGFieldResource,
     OGFieldResourceView,
@@ -41,12 +38,6 @@ from stitch.ogsi.model import (
 
 
 class ResourceRepository(Protocol):
-    async def list_page(
-        self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
-    ) -> PaginatedResponse[OGFieldListItemView]: ...
-    async def filter_options(
-        self, params: OGFieldFilterParams, visibility: frozenset[Visibility]
-    ) -> OGFieldFilterOptionsResponse: ...
     async def create_resource(
         self, user: User, resource: OGFieldResource
     ) -> OGFieldResourceView: ...

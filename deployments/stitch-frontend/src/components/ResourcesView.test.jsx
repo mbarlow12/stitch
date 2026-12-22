@@ -82,15 +82,12 @@ beforeEach(() => {
     refetch: vi.fn(),
   });
   vi.mocked(useResourceFilterOptions).mockReturnValue({
-    ...defaultHookReturn,
-    data: {
-      region: ["Middle East"],
-      basin: ["Arabian", "Permian"],
-      state_province: ["Kuwait"],
-      field_status: ["Producing"],
-      country: ["NOR", "SAU"],
-      primary_hydrocarbon_group: ["Oil", "Gas"],
-    },
+    region: ["Middle East"],
+    basin: ["Arabian", "Permian"],
+    state_province: ["Kuwait"],
+    field_status: ["Producing"],
+    country: ["NOR", "SAU"],
+    primary_hydrocarbon_group: ["Oil", "Gas"],
   });
 });
 
@@ -552,35 +549,20 @@ describe("ResourcesView", () => {
       );
     });
 
-    it("loads every dropdown's options from a single filter-options query", () => {
+    it("builds the dropdown options from the list response and active filters", () => {
+      const filterOptions = { country: ["NOR"] };
       vi.mocked(useResources).mockReturnValue({
         ...defaultHookReturn,
-        data: mockResourceData,
-      });
-
-      renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />);
-
-      expect(useResourceFilterOptions).toHaveBeenCalledTimes(1);
-      expect(useResourceFilterOptions).toHaveBeenCalledWith(
-        ENDPOINT,
-        expect.objectContaining({ filters: expect.any(Object) }),
-      );
-    });
-
-    it("sends the active filters and search to the options query", () => {
-      vi.mocked(useResources).mockReturnValue({
-        ...defaultHookReturn,
-        data: mockResourceData,
+        data: { ...mockResourceData, filter_options: filterOptions },
       });
 
       renderWithQueryClient(<ResourcesView endpoint={ENDPOINT} />, {
         initialEntries: ["/?country=NOR&q=ghawar"],
       });
 
-      expect(useResourceFilterOptions).toHaveBeenCalledTimes(1);
       expect(useResourceFilterOptions).toHaveBeenLastCalledWith(ENDPOINT, {
         filters: expect.objectContaining({ country: ["NOR"] }),
-        q: "ghawar",
+        listOptions: filterOptions,
       });
     });
 
@@ -617,15 +599,12 @@ describe("ResourcesView", () => {
       // The API returns values sorted by the stored alpha-3 code, which is not
       // the same order as the country names the user actually sees.
       vi.mocked(useResourceFilterOptions).mockReturnValue({
-        ...defaultHookReturn,
-        data: {
-          region: [],
-          basin: [],
-          state_province: [],
-          field_status: [],
-          country: ["CHN", "DEU", "DNK"],
-          primary_hydrocarbon_group: [],
-        },
+        region: [],
+        basin: [],
+        state_province: [],
+        field_status: [],
+        country: ["CHN", "DEU", "DNK"],
+        primary_hydrocarbon_group: [],
       });
       vi.mocked(useResources).mockReturnValue({
         ...defaultHookReturn,

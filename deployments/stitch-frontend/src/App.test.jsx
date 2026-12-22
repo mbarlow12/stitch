@@ -87,10 +87,7 @@ describe("App", () => {
       logout: vi.fn(),
     });
     vi.mocked(useResources).mockReturnValue({ ...hookDefaults });
-    vi.mocked(useResourceFilterOptions).mockReturnValue({
-      ...hookDefaults,
-      data: FILTER_OPTION_VALUES,
-    });
+    vi.mocked(useResourceFilterOptions).mockReturnValue(FILTER_OPTION_VALUES);
     mockPermissions({ data: ALL_PERMISSIONS });
   });
 

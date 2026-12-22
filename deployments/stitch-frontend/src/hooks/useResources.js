@@ -28,7 +28,7 @@ const MOCK_RESOURCE_ITEMS = mockResources.map(normalizeResourceListItem);
 // closes over is never read, since queryFn is always overridden below.
 const UNUSED_MOCK_CONFIG = {};
 
-export function mergeFilterOptions(filtered, unfiltered, filters) {
+function mergeFilterOptions(filtered, unfiltered, filters) {
   if (!filtered || !unfiltered) return filtered;
 
   return Object.fromEntries(
@@ -68,26 +68,6 @@ function useResourcesReal(
     ),
     enabled,
   });
-}
-
-function useResourceFilterOptionsReal(
-  endpoint = "resources",
-  { filters = {}, q, enabled = true } = {},
-) {
-  const config = useConfig();
-  const filtered = useAuthenticatedQuery({
-    ...resourceQueries.filterOptions(config, endpoint, filters, q),
-    enabled,
-  });
-  const unfiltered = useAuthenticatedQuery({
-    ...resourceQueries.filterOptions(config, endpoint),
-    enabled,
-  });
-
-  return {
-    ...filtered,
-    data: mergeFilterOptions(filtered.data, unfiltered.data, filters),
-  };
 }
 
 function useResourceReal(endpoint = "resources", id, enabled = true) {
@@ -242,15 +222,11 @@ function getMockResourcePage({
     page,
     page_size,
     total_pages: Math.ceil(sorted.length / page_size),
+    filter_options: getMockFilterOptions(filtered),
   };
 }
 
-function getMockFilterOptions({ filters = {}, q } = {}) {
-  const matching = applyMockFilters(
-    applyMockSearch(MOCK_RESOURCE_ITEMS, q),
-    filters,
-  );
-
+function getMockFilterOptions(matching) {
   return Object.fromEntries(
     FILTER_FIELDS.map(({ key: field }) => [
       field,
@@ -302,27 +278,6 @@ function useResourcesMock(
       ),
     enabled,
   });
-}
-
-function useResourceFilterOptionsMock(
-  endpoint = "resources",
-  { filters = {}, q, enabled = true } = {},
-) {
-  const filtered = useQuery({
-    ...resourceQueries.filterOptions(UNUSED_MOCK_CONFIG, endpoint, filters, q),
-    queryFn: () => Promise.resolve(getMockFilterOptions({ filters, q })),
-    enabled,
-  });
-  const unfiltered = useQuery({
-    ...resourceQueries.filterOptions(UNUSED_MOCK_CONFIG, endpoint),
-    queryFn: () => Promise.resolve(getMockFilterOptions()),
-    enabled,
-  });
-
-  return {
-    ...filtered,
-    data: mergeFilterOptions(filtered.data, unfiltered.data, filters),
-  };
 }
 
 function useResourceMock(endpoint = "resources", id, enabled = true) {
@@ -411,8 +366,8 @@ function useMergeCandidateMock(
 // Mutations always hit the real API (mock mode hides the write affordances
 // behind permissions), so there are no mock variants. Each one invalidates
 // every cached query under the endpoint on success — lists, details, views,
-// field-sources, filter-options, and merge-candidates all share the
-// `[endpoint]` key prefix — so any save refreshes whatever is on screen.
+// field-sources, and merge-candidates all share the `[endpoint]` key
+// prefix — so any save refreshes whatever is on screen.
 
 export function useCreateSourceForResource(endpoint = "oil-gas-fields") {
   const config = useConfig();
@@ -423,7 +378,7 @@ export function useCreateSourceForResource(endpoint = "oil-gas-fields") {
     // Every resourceQueries key is prefixed by [endpoint] (enforced by
     // resources.test.js), so this one-segment key invalidates everything
     // cached for the endpoint — lists, details, views, field-sources,
-    // filter-options, and merge-candidates.
+    // and merge-candidates.
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [endpoint] }),
   });
 }
@@ -450,9 +405,25 @@ export function useReviewMergeCandidate(endpoint = "oil-gas-fields") {
 
 // Export one implementation based on the compile-time flag. Assign at module level
 export const useResources = USE_MOCK_DATA ? useResourcesMock : useResourcesReal;
-export const useResourceFilterOptions = USE_MOCK_DATA
-  ? useResourceFilterOptionsMock
-  : useResourceFilterOptionsReal;
+
+// Options for the filter dropdowns. The list's own options are narrowed by
+// every active filter, so fields with a selection use the unfiltered options
+// instead; otherwise their dropdown would only offer what is already selected.
+export function useResourceFilterOptions(
+  endpoint = "resources",
+  { filters = {}, listOptions } = {},
+) {
+  const hasSelection = Object.values(filters).some(
+    (values) => values.length > 0,
+  );
+  const { data: unfiltered } = useResources(endpoint, {
+    page: 1,
+    page_size: 1,
+    enabled: hasSelection,
+  });
+  return mergeFilterOptions(listOptions, unfiltered?.filter_options, filters);
+}
+
 export const useResource = USE_MOCK_DATA ? useResourceMock : useResourceReal;
 export const useResourceDetail = USE_MOCK_DATA
   ? useResourceDetailMock

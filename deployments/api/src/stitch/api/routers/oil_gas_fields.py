@@ -29,13 +29,12 @@ from stitch.api.entities import (
     MergeReviewRequest,
     MergesCreatedResponse,
     MergeSuggestions,
-    OGFieldFilterOptionsResponse,
-    OGFieldFilterParams,
     OGFieldQueryParams,
     PaginatedResponse,
     SetFieldPriorityRequest,
 )
 from stitch.api.llm import FieldSuggestionRequest
+from stitch.api.v2.entities import ResourcePaginatedResponse
 from stitch.api.v2.persistence import PersistenceDep
 from stitch.core.llm import (
     AzureResponsesError,
@@ -46,7 +45,6 @@ from stitch.core.llm import (
 )
 from stitch.ogsi.model import (
     OGFieldDetailView,
-    OGFieldListItemView,
     OGFieldName,
     OGFieldResource,
     OGFieldResourceView,
@@ -64,8 +62,8 @@ async def list_resources(
     persistence: PersistenceDep,
     user: Annotated[AuthenticatedUser, Depends(require_user(RESOURCE_READ))],
     params: Annotated[OGFieldQueryParams, Query()],
-) -> PaginatedResponse[OGFieldListItemView]:
-    return await persistence.resources.list_page(params, licensed_sources(user.claims))
+) -> ResourcePaginatedResponse:
+    return await persistence.resources.query(params, licensed_sources(user.claims))
 
 
 @router.post("", response_model=OGFieldResourceView)
@@ -76,18 +74,6 @@ async def create_resource(
     resource_in: OGFieldResource,
 ) -> OGFieldResourceView:
     return await persistence.resources.create_resource(user, resource_in)
-
-
-@router.get("/filter-options")
-async def get_filter_options(
-    *,
-    persistence: PersistenceDep,
-    user: Annotated[AuthenticatedUser, Depends(require_user())],
-    params: Annotated[OGFieldFilterParams, Query()],
-) -> OGFieldFilterOptionsResponse:
-    return await persistence.resources.filter_options(
-        params, licensed_sources(user.claims)
-    )
 
 
 @router.get("/sources")

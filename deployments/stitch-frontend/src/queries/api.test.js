@@ -4,7 +4,6 @@ import {
   createMergeCandidate,
   createSourceForResource,
   getMergeCandidates,
-  getResourceFilterOptions,
   getResources,
   getResourceDetail,
   reviewMergeCandidate,
@@ -110,65 +109,6 @@ describe("API Functions", () => {
       await expect(getResources(config, mockFetcher)).rejects.toThrow(
         "Network error",
       );
-    });
-  });
-
-  describe("getResourceFilterOptions", () => {
-    it("fetches and returns filter options successfully", async () => {
-      const mockOptions = {
-        basin: ["Arabian", "Permian"],
-        country: ["NOR", "SAU"],
-        field_status: ["Producing"],
-        primary_hydrocarbon_group: [],
-        region: ["Middle East"],
-        state_province: ["Kuwait"],
-      };
-
-      mockFetcher.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => mockOptions,
-      });
-
-      const result = await getResourceFilterOptions(
-        config,
-        mockFetcher,
-        "oil-gas-fields",
-      );
-
-      expect(mockFetcher).toHaveBeenCalledWith(
-        "http://localhost:8000/api/v2/oil-gas-fields/filter-options",
-      );
-      expect(result).toEqual(mockOptions);
-    });
-
-    it("sends the current filters and search so the options cascade", async () => {
-      mockFetcher.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({}),
-      });
-
-      await getResourceFilterOptions(config, mockFetcher, "oil-gas-fields", {
-        filters: { country: ["NOR", "SAU"], basin: [] },
-        q: "ghawar",
-      });
-
-      expect(mockFetcher).toHaveBeenCalledWith(
-        "http://localhost:8000/api/v2/oil-gas-fields/filter-options" +
-          "?country=NOR&country=SAU&q=ghawar",
-      );
-    });
-
-    it("throws error when filter options response is not ok", async () => {
-      mockFetcher.mockResolvedValueOnce({
-        ok: false,
-        status: 500,
-      });
-
-      await expect(
-        getResourceFilterOptions(config, mockFetcher, "oil-gas-fields"),
-      ).rejects.toThrow("HTTP error! status: 500");
     });
   });
 

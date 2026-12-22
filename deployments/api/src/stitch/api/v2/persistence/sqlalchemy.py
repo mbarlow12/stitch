@@ -11,7 +11,6 @@ from stitch.api.db.utils import OG_FIELD_SOURCE_VIEW_ADAPTER, resource_to_detail
 from stitch.api.entities import (
     MergeCandidateStatus,
     OGFieldFilterOptionsResponse,
-    OGFieldFilterParams,
     OGFieldQueryParams,
     OGFieldResourceQueryParams,
     PaginatedResponse,
@@ -37,7 +36,6 @@ from stitch.api.v2.ogsi.visibility import Visibility
 from stitch.api.v2.typings import AuthenticatedUser
 from stitch.ogsi.model import (
     OGFieldDetailView,
-    OGFieldListItemView,
     OGFieldName,
     OGFieldResource,
     OGFieldResourceView,
@@ -50,27 +48,6 @@ from stitch.ogsi.model import (
 class SQLAlchemyResourceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-
-    async def list_page(
-        self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
-    ) -> PaginatedResponse[OGFieldListItemView]:
-        items, total_count = await resources.query(
-            session=self._session, params=params, licensed_sources=visibility
-        )
-        return PaginatedResponse(
-            items=items,
-            total_count=total_count,
-            page=params.page,
-            page_size=params.page_size,
-        )
-
-    async def filter_options(
-        self, params: OGFieldFilterParams, visibility: frozenset[Visibility]
-    ) -> OGFieldFilterOptionsResponse:
-        options = await resources.filter_options(
-            session=self._session, params=params, licensed_sources=visibility
-        )
-        return OGFieldFilterOptionsResponse(**options)
 
     async def create_resource(
         self, user: User, resource: OGFieldResource
@@ -150,8 +127,12 @@ class SQLAlchemyResourceRepository:
     async def query(
         self, params: OGFieldResourceQueryParams, visibility: frozenset[Visibility]
     ) -> ResourcePaginatedResponse:
-        items, total = await resources.query(self._session, params, visibility)
-        options = await resources.filter_options(self._session, params, visibility)
+        items, total = await resources.query(
+            session=self._session, params=params, licensed_sources=visibility
+        )
+        options = await resources.filter_options(
+            session=self._session, params=params, licensed_sources=visibility
+        )
         return ResourcePaginatedResponse(
             items=items,
             total_count=total,

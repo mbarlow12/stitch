@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { useResources, useCreateMergeCandidate } from "../hooks/useResources";
+import {
+  useCreateMergeCandidate,
+  useResourceFilterOptions,
+  useResources,
+} from "../hooks/useResources";
 import { useHasPermission } from "../hooks/usePermissions";
 import { useListState } from "../hooks/useListState";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
@@ -221,6 +225,11 @@ export default function ResourcesView({ className = "", endpoint }) {
     },
   );
 
+  const filterOptions = useResourceFilterOptions(endpoint, {
+    filters: settledListParams.filters,
+    listOptions: data?.filter_options,
+  });
+
   const resources = data?.items ?? [];
   const totalCount = data?.total_count ?? 0;
   const totalPages = data?.total_pages ?? 0;
@@ -379,13 +388,9 @@ export default function ResourcesView({ className = "", endpoint }) {
 
         <div className="mt-3 border-t border-line pt-3">
           <FilterBar
-            endpoint={endpoint}
             filters={filters}
             onFiltersChange={handleFiltersChange}
-            optionParams={{
-              filters: settledListParams.filters,
-              q: settledListParams.q,
-            }}
+            filterOptions={filterOptions}
           />
         </div>
       </div>
