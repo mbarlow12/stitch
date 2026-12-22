@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { keepPreviousData } from "@tanstack/react-query";
 import { resourceQueries } from "./resources";
 
-const config = { apiBaseUrl: "http://localhost:8000/api/v1" };
+const config = { apiV2BaseUrl: "http://localhost:8000/api/v2" };
 
 describe("resourceQueries.list", () => {
   it("keeps previous page data visible while a new page/filter/sort fetches", () => {
@@ -12,6 +12,10 @@ describe("resourceQueries.list", () => {
   });
 });
 
+// Mutations invalidate an entire endpoint's cache with a single-segment
+// queryKey ([endpoint]), relying on every real query key being prefixed by
+// it. This guards that invariant: break it here and invalidation silently
+// stops reaching whichever factory's key no longer starts with [endpoint].
 describe("resourceQueries key prefixes", () => {
   const endpoint = "oil-gas-fields";
   const cases = [

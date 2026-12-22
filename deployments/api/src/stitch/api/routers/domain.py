@@ -128,8 +128,7 @@ class Repository[TEntity, TId: int | UUID, TKey: str, TMeta: object](Protocol):
 
     async def query(
         self, limit: int, offset: int, *args, **kwargs
-    ) -> Collection[StoredItem]:
-        ...
+    ) -> Collection[StoredItem]: ...
 
     async def update(self, entity: StoredItem) -> StoredItem: ...
 
@@ -174,7 +173,6 @@ class SARepository[Ent, TId, Row: Base](ABC):
         self._orm_model = model
         self._to_entity = data_to_entity
         self._insert_values = entity_to_data
-
 
 
 class SqlResourceRepository(

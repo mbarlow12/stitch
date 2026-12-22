@@ -1,3 +1,4 @@
+"""Integration tests for resources router with real SQLite database."""
 
 from httpx import AsyncClient
 import pytest
@@ -9,9 +10,11 @@ from stitch.api.db.model import ResourceModel
 
 
 class TestResourcesIntegration:
+    """Integration tests for resources endpoints with real database."""
 
     @pytest.mark.anyio
     async def test_get_nonexistent_returns_404(self, client):
+        """GET /resources/999 returns 404 status code."""
         response = await client.get("/oil-gas-fields/999")
 
         assert response.status_code == 404
@@ -23,10 +26,11 @@ class TestResourcesIntegration:
         client: AsyncClient,
         og_create_res_fact: ResourceCreateFactory,
     ):
+        """POST /resources/ returns the created resource."""
         resource_in = og_create_res_fact(name="Integration Test Resource")
 
         response = await client.post(
-            "/oil-gas-fields/", json=resource_in.model_dump(mode="json")
+            "/oil-gas-fields", json=resource_in.model_dump(mode="json")
         )
 
         assert response.status_code == 200
@@ -41,10 +45,11 @@ class TestResourcesIntegration:
         client: AsyncClient,
         og_create_res_fact: ResourceCreateFactory,
     ):
+        """POST creates resource, GET retrieves it."""
         resource_in = og_create_res_fact(name="Roundtrip Resource")
 
         create_response = await client.post(
-            "/oil-gas-fields/", json=resource_in.model_dump(mode="json")
+            "/oil-gas-fields", json=resource_in.model_dump(mode="json")
         )
 
         assert create_response.status_code == 200
@@ -55,7 +60,7 @@ class TestResourcesIntegration:
         assert get_response.status_code == 200
         data = get_response.json()
         assert data["id"] == created_id
-        assert data["name"] == "Roundtrip Resource"
+        assert data["data"]["name"] == "Roundtrip Resource"
 
     @pytest.mark.anyio
     async def test_create_persists_to_database(
@@ -64,10 +69,11 @@ class TestResourcesIntegration:
         integration_session_factory: async_sessionmaker[AsyncSession],
         og_create_res_fact: ResourceCreateFactory,
     ):
+        """POST resource is persisted and queryable directly."""
         resource_in = og_create_res_fact(name="Persisted Resource")
 
         response = await client.post(
-            "/oil-gas-fields/", json=resource_in.model_dump(mode="json")
+            "/oil-gas-fields", json=resource_in.model_dump(mode="json")
         )
 
         assert response.status_code == 200
@@ -95,10 +101,11 @@ class TestResourcesIntegration:
         og_create_res_fact: ResourceCreateFactory,
         source_maker: SourceFactory,
     ):
+        """POST /resources/ works with only required fields (no source data)."""
         resource_in = og_create_res_fact(name="Minimal Name", sources=[])
 
         response = await client.post(
-            "/oil-gas-fields/", json=resource_in.model_dump(mode="json")
+            "/oil-gas-fields", json=resource_in.model_dump(mode="json")
         )
 
         assert response.status_code == 200
@@ -109,15 +116,17 @@ class TestResourcesIntegration:
 
 
 class TestRepointedResourceRedirect:
+    """GET on a merged-away resource resolves to its terminal resource (STIT-418)."""
 
     async def _create(self, client: AsyncClient, fact, name: str) -> int:
         resp = await client.post(
-            "/oil-gas-fields/", json=fact(name=name).model_dump(mode="json")
+            "/oil-gas-fields", json=fact(name=name).model_dump(mode="json")
         )
         assert resp.status_code == 200, resp.text
         return resp.json()["id"]
 
     async def _repoint(self, session_factory, old_id: int, new_id: int) -> None:
+        """Point old_id at new_id, mirroring what apply_resource_merge does to a row."""
         async with session_factory() as session:
             model = await session.get(ResourceModel, old_id)
             model.repointed_id = new_id
@@ -134,32 +143,14 @@ class TestRepointedResourceRedirect:
         old_id = await self._create(client, og_create_res_fact, "Old Shell")
         await self._repoint(integration_session_factory, old_id, root_id)
 
-        resp = await client.get(f"/oil-gas-fields/{old_id}/detail")
-
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["id"] == root_id
-        assert body["requested_resource_id"] == old_id
-        assert body["data"]["name"] == "Merged Root"
-
-    @pytest.mark.anyio
-    async def test_plain_get_resolves_to_root_with_flag(
-        self,
-        client: AsyncClient,
-        integration_session_factory: async_sessionmaker[AsyncSession],
-        og_create_res_fact: ResourceCreateFactory,
-    ):
-        root_id = await self._create(client, og_create_res_fact, "Merged Root")
-        old_id = await self._create(client, og_create_res_fact, "Old Shell")
-        await self._repoint(integration_session_factory, old_id, root_id)
-
         resp = await client.get(f"/oil-gas-fields/{old_id}")
 
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["id"] == root_id
         assert body["requested_resource_id"] == old_id
-        assert body["name"] == "Merged Root"
+        # Real data from the root, not the old resource's null shell.
+        assert body["data"]["name"] == "Merged Root"
 
     @pytest.mark.anyio
     async def test_live_resource_has_null_flag(
@@ -169,7 +160,7 @@ class TestRepointedResourceRedirect:
     ):
         root_id = await self._create(client, og_create_res_fact, "Live")
 
-        resp = await client.get(f"/oil-gas-fields/{root_id}/detail")
+        resp = await client.get(f"/oil-gas-fields/{root_id}")
 
         assert resp.status_code == 200, resp.text
         assert resp.json()["requested_resource_id"] is None

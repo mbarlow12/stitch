@@ -64,7 +64,6 @@ function buildSuggestionAuditPayload({ resourceId, result, persistIntentId }) {
     rationale: result.rationale,
     citations: result.citations,
     model: result.model,
-    foundry_request: result.foundry_request,
     foundry_response: result.foundry_response,
     persist_intent_id: persistIntentId,
   };
@@ -77,6 +76,8 @@ function buildLLMSourcePayload({ resourceId, result, persistIntentId }) {
     persistIntentId,
   });
 
+  // A bare source (no `id`) to be created and attached to the target resource.
+  // `name`/`country` are required keys on the field model (null when unknown).
   return {
     source: "llm",
     name: null,
@@ -102,7 +103,6 @@ function SuggestionResult({ result }) {
   const value = formatSuggestionValue(result.value);
   const hasCitations =
     Array.isArray(result.citations) && result.citations.length > 0;
-  const isPlaceholder = result.model === "placeholder-llm";
 
   if (value == null) {
     return (
@@ -115,7 +115,7 @@ function SuggestionResult({ result }) {
             </p>
           </div>
           <span className="rounded-md border border-line bg-surface px-2 py-1 text-xs font-medium text-ink-muted">
-            {isPlaceholder ? "Offline mode" : "No answer"}
+            No answer
           </span>
         </div>
         {result.rationale && (
@@ -135,7 +135,7 @@ function SuggestionResult({ result }) {
           <p className="mt-1 text-2xl font-semibold text-ink">{value}</p>
         </div>
         <span className="rounded-md border border-primary/30 bg-primary-soft px-2 py-1 text-xs font-medium text-primary">
-          {isPlaceholder ? "Offline mode" : "Suggested"}
+          Suggested
         </span>
       </div>
 
@@ -173,7 +173,6 @@ function SuggestionResult({ result }) {
 function SuggestionCard({
   fieldKey,
   result,
-  error,
   isGenerating,
   canAttach,
   persistState,
@@ -187,15 +186,6 @@ function SuggestionCard({
       <div className="rounded-md border border-line bg-panel p-4">
         <p className="text-sm font-semibold text-ink">{fieldLabel}</p>
         <p className="mt-1 text-sm text-ink-muted">Generating suggestion…</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="rounded-md border border-danger/25 bg-danger-soft p-4">
-        <p className="text-sm font-semibold text-ink">{fieldLabel}</p>
-        <p className="mt-1 text-sm text-danger">{error}</p>
       </div>
     );
   }
@@ -241,96 +231,69 @@ function AISuggestionPanel({ endpoint, resourceId }) {
   const [selectedField, setSelectedField] = useState(AI_SUGGESTION_FIELDS[0]);
   const [fieldOrder, setFieldOrder] = useState([]);
   const [resultsByField, setResultsByField] = useState({});
-  const [errorsByField, setErrorsByField] = useState({});
-  const [generatingFields, setGeneratingFields] = useState(() => new Set());
+  const [isGenerating, setIsGenerating] = useState(false);
+  const isBulkRun = isGenerating && fieldOrder.length > 1;
+  const isSingleFieldGenerating = isGenerating && !isBulkRun;
   const [persistStateByField, setPersistStateByField] = useState({});
+  // Track pending attaches per field so concurrent attaches (e.g. two
+  // fields after a bulk run) don't clobber each other's loading state.
   const [persistingFields, setPersistingFields] = useState(() => new Set());
+  // Panel-level state that doesn't belong to any single field.
   const [panelError, setPanelError] = useState("");
-  const bulkAbortControllerRef = useRef(null);
-  const [isBulkRun, setIsBulkRun] = useState(false);
-  const isSingleFieldGenerating =
-    !isBulkRun && generatingFields.has(selectedField);
+  const abortControllerRef = useRef(null);
 
   useEffect(() => {
     return () => {
-      bulkAbortControllerRef.current?.abort();
+      abortControllerRef.current?.abort();
     };
   }, []);
 
+  // Read the cached /auth/me permissions once. `isLoading` lets us hold a
+  // placeholder instead of flashing the panel in once it loads.
   const { data: permissions, isLoading: permissionsLoading } = usePermissions();
   const hasPermission = (permission) =>
     Array.isArray(permissions) && permissions.includes(permission);
+  // The whole panel is only useful to users who can run LLM suggestions.
   const canRunLlm = hasPermission("service:llm:suggest");
+  // Creating + attaching a source needs both the source and resource writes.
   const canAttach =
     hasPermission("source:write") && hasPermission("resource:write");
 
-  function resetAllResults(nextOrder) {
+  async function runSuggestions(fields) {
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setIsGenerating(true);
     setPanelError("");
-    setFieldOrder(nextOrder);
+    setFieldOrder(fields);
     setResultsByField({});
-    setErrorsByField({});
     setPersistStateByField({});
     setPersistingFields(new Set());
-  }
 
-  async function runFieldSuggestion(fieldKey, signal) {
-    setGeneratingFields((prev) => {
-      const next = new Set(prev);
-      next.add(fieldKey);
-      return next;
-    });
     try {
-      const suggestion = await createLLMSuggestion(
+      const suggestions = await createLLMSuggestion(
         config,
         resourceId,
-        fieldKey,
+        fields,
         fetcher,
         endpoint,
-        { signal },
+        { signal: controller.signal },
       );
-      if (signal?.aborted) return;
-      setResultsByField((prev) => ({ ...prev, [fieldKey]: suggestion }));
+      controller.signal.throwIfAborted();
+      setResultsByField(
+        Object.fromEntries(suggestions.map((result) => [result.field, result])),
+      );
     } catch (err) {
-      if (err?.name === "AbortError" || signal?.aborted) return;
-      setErrorsByField((prev) => ({
-        ...prev,
-        [fieldKey]: err.message || "Failed to generate suggestion.",
-      }));
-    } finally {
-      setGeneratingFields((prev) => {
-        const next = new Set(prev);
-        next.delete(fieldKey);
-        return next;
-      });
-    }
-  }
-
-  async function handleGenerateSuggestion() {
-    resetAllResults([selectedField]);
-    await runFieldSuggestion(selectedField);
-  }
-
-  async function handleEnrichResource() {
-    const controller = new AbortController();
-    bulkAbortControllerRef.current = controller;
-    setIsBulkRun(true);
-    resetAllResults([...AI_SUGGESTION_FIELDS]);
-    try {
-      await Promise.all(
-        AI_SUGGESTION_FIELDS.map((fieldKey) =>
-          runFieldSuggestion(fieldKey, controller.signal),
-        ),
+      setFieldOrder([]);
+      if (err.name === "AbortError" || controller.signal.aborted) return;
+      setPanelError(
+        err.status === 503
+          ? "AI suggestions are currently unavailable."
+          : err.message || "Failed to generate suggestions.",
       );
     } finally {
-      if (bulkAbortControllerRef.current === controller) {
-        bulkAbortControllerRef.current = null;
-        setIsBulkRun(false);
-      }
+      abortControllerRef.current = null;
+      setIsGenerating(false);
     }
-  }
-
-  function handleCancelBulk() {
-    bulkAbortControllerRef.current?.abort();
   }
 
   async function handlePersistSuggestion(fieldKey) {
@@ -353,6 +316,9 @@ function AISuggestionPanel({ endpoint, resourceId }) {
     const suggestionKey = getSuggestionSubmissionKey(result);
 
     try {
+      // Resolves after the mutation's cache invalidation, so the newly
+      // attached source (and any change to the coalesced winning value)
+      // shows immediately.
       const createdSource = await createSource.mutateAsync({
         resourceId,
         payload: sourcePayload,
@@ -381,6 +347,8 @@ function AISuggestionPanel({ endpoint, resourceId }) {
     }
   }
 
+  // Hold a placeholder until permissions resolve, so the panel doesn't flash
+  // in (or briefly appear then vanish) once /auth/me loads.
   if (permissionsLoading) {
     return (
       <section aria-hidden="true">
@@ -392,12 +360,13 @@ function AISuggestionPanel({ endpoint, resourceId }) {
     );
   }
 
+  // Hide the entire panel from users who can't run LLM suggestions.
   if (!canRunLlm) return null;
 
-  const bulkTotal = AI_SUGGESTION_FIELDS.length;
-  const bulkCompleted = isBulkRun
-    ? fieldOrder.filter((fieldKey) => !generatingFields.has(fieldKey)).length
-    : 0;
+  const results = Object.values(resultsByField);
+  const skipped = fieldOrder.length - results.length;
+  const generated = results.filter((result) => result.value != null).length;
+  const unanswered = results.length - generated;
 
   return (
     <section>
@@ -420,23 +389,24 @@ function AISuggestionPanel({ endpoint, resourceId }) {
             </select>
           </label>
           <Button
-            onClick={handleGenerateSuggestion}
-            disabled={isSingleFieldGenerating || isBulkRun}
+            onClick={() => runSuggestions([selectedField])}
+            disabled={isGenerating}
             variant="secondary"
           >
             {isSingleFieldGenerating ? "Generating…" : "Generate suggestion"}
           </Button>
           <Button
-            onClick={handleEnrichResource}
-            disabled={isBulkRun || isSingleFieldGenerating}
+            onClick={() => runSuggestions(AI_SUGGESTION_FIELDS)}
+            disabled={isGenerating}
             variant="secondary"
           >
-            {isBulkRun
-              ? `Enriching… ${bulkCompleted} / ${bulkTotal}`
-              : "Enrich this resource"}
+            {isBulkRun ? "Enriching…" : "Enrich this resource"}
           </Button>
           {isBulkRun && (
-            <Button onClick={handleCancelBulk} variant="secondary">
+            <Button
+              onClick={() => abortControllerRef.current?.abort()}
+              variant="secondary"
+            >
               Cancel
             </Button>
           )}
@@ -448,6 +418,19 @@ function AISuggestionPanel({ endpoint, resourceId }) {
           </div>
         )}
 
+        {!isGenerating && fieldOrder.length === 1 && skipped === 1 && (
+          <p className="text-sm text-ink-muted">
+            This field already has a value.
+          </p>
+        )}
+        {!isGenerating && fieldOrder.length > 1 && (
+          <p className="text-sm text-ink-muted">
+            {generated} {generated === 1 ? "suggestion" : "suggestions"}{" "}
+            generated, {unanswered > 0 && `${unanswered} with no answer, `}
+            {skipped} {skipped === 1 ? "field" : "fields"} skipped.
+          </p>
+        )}
+
         {fieldOrder.length > 0 && (
           <div className="space-y-4">
             {fieldOrder.map((fieldKey) => (
@@ -455,8 +438,7 @@ function AISuggestionPanel({ endpoint, resourceId }) {
                 key={fieldKey}
                 fieldKey={fieldKey}
                 result={resultsByField[fieldKey]}
-                error={errorsByField[fieldKey]}
-                isGenerating={generatingFields.has(fieldKey)}
+                isGenerating={isGenerating}
                 canAttach={canAttach}
                 persistState={persistStateByField[fieldKey]}
                 isPersisting={persistingFields.has(fieldKey)}
@@ -497,6 +479,7 @@ function OrganizationsSection({ data }) {
   return (
     <div className="flex flex-col md:flex-row">
       <OrgPanel items={owners} nameLabel={FIELD_META.owners.label} />
+      {/* Horizontal divider on mobile, vertical on desktop */}
       <hr className="my-4 border-line md:hidden" />
       <div className="mx-6 hidden w-px self-stretch bg-line md:block" />
       <OrgPanel items={operators} nameLabel={FIELD_META.operators.label} />
@@ -551,10 +534,12 @@ function SourceRow({ source }) {
     isLoading,
     isError,
     error,
-  } = useSourceDetail("oil-gas-field-sources", source.id, hasId);
+  } = useSourceDetail("oil-gas-fields/sources", source.id, hasId);
 
   const sourceLabel = SOURCE_LABELS[source.source] ?? source.source;
   const sourceRecord = sourceDetail?.source_record ?? null;
+  // A curator's overwrite note, when this source was created via the field
+  // overwrite action. Payload is arbitrary JSON, so guard the shape before use.
   const payload = sourceRecord?.payload;
   const overrideNote =
     payload &&
@@ -687,7 +672,13 @@ export default function ResourceDetailPage() {
   const numericId = Number(id);
   const validId = Number.isFinite(numericId);
   const endpoint = "oil-gas-fields";
+  // STIT-418: set by the redirect below when a merged-away id is bounced to its
+  // canonical resource. Ephemeral by design — it lives in router state, so a
+  // fresh load, refresh, or new tab of this URL carries none and shows no
+  // notice; it appears only when the user actually got redirected here.
   const redirectedFrom = location.state?.redirectedFrom ?? null;
+  // Enabled (not manually refetched) so that save mutations' cache
+  // invalidations refetch it — invalidation never refetches disabled queries.
   const {
     data: detailView,
     isLoading,
@@ -696,6 +687,16 @@ export default function ResourceDetailPage() {
 
   useDocumentTitle(detailView?.data?.name ?? "Resource");
 
+  // STIT-418: the API returns the merged-into (root) resource for a repointed
+  // id, so the resolved id can differ from the id in the URL. Redirect to the
+  // canonical URL. replace:true is mandatory: without it, Back returns to the
+  // old id, which re-resolves and redirects again, trapping Back. No cycle guard
+  // is needed beyond the id check — repointing always targets a brand-new row,
+  // so the chain is acyclic and the root never redirects again.
+  //
+  // Coerce with Number() so a string id in the payload still compares and
+  // navigates as a number (a strict `!==` against the numeric URL id would
+  // otherwise loop); NaN when detailView is absent, which the finite check skips.
   const resolvedId = Number(detailView?.id);
   useEffect(() => {
     if (Number.isFinite(resolvedId) && resolvedId !== numericId) {
@@ -743,6 +744,7 @@ export default function ResourceDetailPage() {
             </div>
           </section>
 
+          {/* Identity & Location */}
           <section>
             <SectionHeader title="Identity and location" />
             <FieldGrid>
@@ -760,11 +762,13 @@ export default function ResourceDetailPage() {
             </FieldGrid>
           </section>
 
+          {/* Organizations */}
           <section>
             <SectionHeader title="Organizations" />
             <OrganizationsSection data={detailView.data} />
           </section>
 
+          {/* Production & Geology */}
           <section>
             <SectionHeader title="Production and geology" />
             <FieldGrid>

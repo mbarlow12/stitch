@@ -47,14 +47,14 @@ function formatBackendSection(config, state) {
     return {
       Status: "Unavailable",
       Error: state.error,
-      Endpoint: `${config.apiBaseUrl}/health/details`,
+      Endpoint: `${config.apiV2BaseUrl}/health/details`,
     };
   }
 
   if (!state.data || typeof state.data !== "object") {
     return {
       Status: "Unavailable",
-      Endpoint: `${config.apiBaseUrl}/health/details`,
+      Endpoint: `${config.apiV2BaseUrl}/health/details`,
     };
   }
 
@@ -132,19 +132,6 @@ function redactToken(token) {
   return `${token.slice(0, 12)}...${token.slice(-8)}`;
 }
 
-function getApiDocsUrl(apiBaseUrl) {
-  if (!apiBaseUrl) {
-    return null;
-  }
-
-  const match = apiBaseUrl.match(/^(.*)\/api\/v1\/?$/);
-  if (!match) {
-    return null;
-  }
-
-  return `${match[1]}/docs`;
-}
-
 export default function ColophonPanel({ diagnosticsOpen = false }) {
   const config = useConfig();
   const queryClient = useQueryClient();
@@ -157,7 +144,7 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
     return createAuthenticatedFetcher(config, getAccessTokenSilently);
   }, [config, getAccessTokenSilently, isAuthenticated]);
   const backendDiagnostics = useBackendDiagnostics(
-    config.apiBaseUrl,
+    config.apiV2BaseUrl,
     diagnosticsOpen,
     authenticatedFetcher,
   );
@@ -197,8 +184,6 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
-
-  const apiDocsUrl = getApiDocsUrl(config.apiBaseUrl);
 
   useEffect(() => {
     let cancelled = false;
@@ -248,7 +233,7 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
   const sections = {
     "Frontend Build Info": {
       Environment: config.appEnv,
-      "API Base URL": config.apiBaseUrl,
+      "API v2 Base URL": config.apiV2BaseUrl,
       "App Version": config.build.appVersion,
       "Build ID": config.build.buildId,
       "Git SHA": config.build.gitSha.slice(0, 7),
@@ -309,6 +294,8 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
       return;
     }
 
+    // A refresh result may still be showing on this button; clear it so the
+    // copy feedback is what the user sees.
     setTokenRefreshStatus("idle");
 
     try {
@@ -324,13 +311,19 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
     }
   }
 
+  // Logging out now ends the Auth0 session (STIT-721), so a quick log out and
+  // back in no longer picks up permission changes. Skipping the token cache
+  // makes Auth0 issue a new token that carries the user's current permissions;
+  // the diagnostics and any loaded app data are then refetched with it.
   async function handleRefreshToken() {
     if (tokenRefreshStatus === "refreshing") {
       return;
     }
 
+    // The menu item is about to disappear; keep keyboard focus on the arrow.
     setTokenMenuOpen(false);
     tokenMenuButtonRef.current?.focus();
+    // Cancel an earlier refresh's label reset so it can't end this one early.
     window.clearTimeout(tokenRefreshResetTimer.current);
     setTokenRefreshStatus("refreshing");
 
@@ -363,6 +356,9 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
           <h2 className="text-sm font-semibold text-ink">Diagnostics</h2>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {/* Copy is the everyday action; refreshing is occasional, so it
+                sits behind the arrow. The main button also shows the refresh
+                result, since the menu has closed by then. */}
             <div
               ref={tokenMenuRef}
               className="relative inline-flex"
@@ -376,6 +372,7 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
               <button
                 type="button"
                 onClick={() => void handleCopyToken()}
+                // Copying mid-refresh would copy the token being replaced.
                 disabled={!accessToken || tokenRefreshStatus === "refreshing"}
                 className="rounded-l-md border border-line bg-panel px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                 title="Copy raw access token for API tools"
@@ -396,6 +393,8 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
                 ref={tokenMenuButtonRef}
                 type="button"
                 onClick={() => setTokenMenuOpen((open) => !open)}
+                // Stays enabled during a refresh so it can keep keyboard focus;
+                // the menu item is what blocks a second refresh.
                 disabled={!isAuthenticated}
                 aria-label="More token actions"
                 aria-expanded={tokenMenuOpen}
@@ -423,24 +422,15 @@ export default function ColophonPanel({ diagnosticsOpen = false }) {
               )}
             </div>
 
-            {apiDocsUrl ? (
-              <a
-                href={apiDocsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-md border border-line bg-panel px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2"
-                title="Open FastAPI docs"
-              >
-                API docs
-              </a>
-            ) : (
-              <span
-                className="rounded-md border border-danger/25 bg-danger-soft px-3 py-1.5 text-sm font-medium text-danger"
-                title="API docs URL unavailable for current API base URL"
-              >
-                API docs unavailable
-              </span>
-            )}
+            <a
+              href={`${config.apiV2BaseUrl}/docs`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rounded-md border border-line bg-panel px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:border-line-strong hover:bg-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 focus-visible:ring-offset-2"
+              title="Open FastAPI docs for API v2"
+            >
+              API v2 docs
+            </a>
 
             <button
               type="button"

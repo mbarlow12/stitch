@@ -4294,7 +4294,8 @@
           "priority",
           "resource_id"
         ],
-        "title": "ComparisonValueView"
+        "title": "ComparisonValueView",
+        "description": "A source's value in a merge comparison, tagged with ``resource_id`` --\nthe candidate resource the source is currently attached to.\n\n``priority`` here is the *default global* source order -- the order the\nmerged resource will use, since a merge drops per-resource priority\noverrides -- not the effective per-resource ranking. So the winner-ordering\nof these values can differ from ``FieldComparisonView.status`` (each\nresource's current effective coalesced value) whenever a per-resource\noverride is active. That divergence is expected: ``values`` predicts the\npost-merge winner, ``status`` describes the current state."
       },
       "ErrorResponse": {
         "properties": {
@@ -4337,7 +4338,8 @@
           "status",
           "values"
         ],
-        "title": "FieldComparisonView"
+        "title": "FieldComparisonView",
+        "description": "One field compared across a merge candidate's resources.\n\n``values`` lists every source (across all candidate resources) that carries a\nvalue for the field, winner-first (lowest ``priority`` wins). Each entry\ncarries the ``resource_id`` it is attached to, so the client can group values\nby resource without a separate per-resource payload.\n\n``status`` compares the resources' coalesced values for the field:\n\n- ``match`` -- every resource resolves to the same value (all equal,\n  including the case where every resource is null).\n- ``different`` -- the resources disagree, including when one resource has a\n  value and another is null.\n\nEquality is Python ``==``, which errs toward ``different`` (exact float\nequality; ordered ``owners``/``operators`` comparison).\n\nNOTE: ``values`` (and the derived ``status``) are a best guess at what the\nmerge will persist -- overrides are dropped on merge, so the merged resource\ncan resolve to a value that differs from any single parent's current winner."
       },
       "FieldPriority": {
         "properties": {
@@ -6666,7 +6668,8 @@
           "region",
           "state_province"
         ],
-        "title": "OGFieldFilterOptionsResponse"
+        "title": "OGFieldFilterOptionsResponse",
+        "description": "Every filterable field's distinct coalesced values, one list per field."
       },
       "OGFieldListItemView": {
         "properties": {
@@ -6749,7 +6752,8 @@
           "value",
           "priority"
         ],
-        "title": "OGFieldSourceValueView"
+        "title": "OGFieldSourceValueView",
+        "description": "One source's value for a single field, in effective priority order.\n\nReturned by the per-field source-values endpoint, winner-first. ``source_id``\nis the id of the source record (distinct from any resource id). ``priority``\nis the row's 0-based rank in that order (0 = coalesced winner); it is a rank\n*position*, not the stored priority number, because per-field tiering means\nthe raw numbers are no longer a single cross-record total order. **Consumers\nrely on list order**, which is authoritative. ``is_override`` marks a row a\ncurator has explicitly re-ranked for this field (tier 0); non-override rows\n(tier 1) fall back to the global default priority and rank below every\ncurated row."
       },
       "OilGasFieldBase": {
         "properties": {

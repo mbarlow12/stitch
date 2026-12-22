@@ -1,10 +1,12 @@
 UV ?= uv
 DOCKER_COMPOSE := docker compose -f docker-compose.yml
 DOCKER_COMPOSE_DEV := $(DOCKER_COMPOSE) -f docker-compose.local.yml
+# Adds the OpenTelemetry collector + Jaeger sidecars (the "heavy" stack).
 DOCKER_COMPOSE_OTEL := $(DOCKER_COMPOSE_DEV) -f docker-compose.otel.yml
 PYTEST := $(UV) run pytest
 RUFF := $(UV) run ruff
 
+# ---- Build metadata ---------------------------------------------------------
 
 GIT_SHA        := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 GIT_SHORT_SHA  := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -13,6 +15,7 @@ BUILD_ID       := local-$(GIT_SHORT_SHA)
 
 API_APP_VERSION := $(shell grep '^version' deployments/api/pyproject.toml | sed 's/.*"\(.*\)".*/\1/' || echo unknown)
 FRONTEND_APP_VERSION := $(shell node -p "require('./deployments/stitch-frontend/package.json').version" 2>/dev/null || echo unknown)
+# Aggregate check: can be run in parallel with -j
 check: lint test format-check lock-check
 	@echo "All checks passed."
 
@@ -29,6 +32,9 @@ build-all: py-build frontend-build
 clean-build:
 	rm -rf build dist
 
+# ---------------------------------------------------------------------
+# Python (UV) infrastructure
+# ---------------------------------------------------------------------
 
 uv-dev: uv-sync-dev
 uv-sync-dev:
@@ -41,8 +47,8 @@ py-lint: uv-dev
 py-test: py-deployment-test pkg-test
 py-test-exact: py-deployment-test-exact pkg-test-exact
 
-py-deployment-test: api-test seed-test stitch-llm-test
-py-deployment-test-exact: api-test-exact seed-test-exact stitch-llm-test-exact
+py-deployment-test: api-test seed-test
+py-deployment-test-exact: api-test-exact seed-test-exact
 
 py-format-check: uv-dev
 	$(RUFF) format --check
@@ -56,17 +62,21 @@ py-format: uv-dev
 py-clean-cache:
 	rm -rf .ruff_cache .pytest_cache
 
-py-build: api-build stitch-llm-build pkg-build
+py-build: api-build pkg-build
 
 uv-sync:
 	$(UV) sync
 
+# Generic helpers
 uv-test-target:
 	$(UV) run --package $(PKG) --active pytest $(TEST_PATH) $(ARGS)
 
 uv-test-target-exact:
 	$(UV) run --package $(PKG) --active --exact --group dev pytest $(TEST_PATH) $(ARGS)
 
+# ---------------------------------------------------------------------
+# UV Packages
+# ---------------------------------------------------------------------
 
 pkg-build-client:
 	$(UV) build --package stitch-client
@@ -82,10 +92,13 @@ pkg-test-ogsi:
 pkg-test-exact-ogsi:
 	$(MAKE) uv-test-target-exact PKG=stitch-ogsi TEST_PATH=packages/stitch-ogsi
 
-pkg-build: pkg-build-auth pkg-build-client pkg-build-models pkg-build-ogsi
-pkg-test: pkg-test-auth pkg-test-client pkg-test-models pkg-test-ogsi
-pkg-test-exact: pkg-test-exact-auth pkg-test-exact-client pkg-test-exact-models pkg-test-exact-ogsi
+pkg-build: pkg-build-client pkg-build-ogsi
+pkg-test: pkg-test-client pkg-test-ogsi
+pkg-test-exact: pkg-test-exact-client pkg-test-exact-ogsi
 
+# ---------------------------------------------------------------------
+# Deployments
+# ---------------------------------------------------------------------
 
 api-build:
 	$(UV) build --package stitch-api
@@ -116,8 +129,7 @@ alembic-check:
 		alembic -c deployments/api/alembic.ini check
 
 stack-api-dev:
-	SEED_API_BASE_URL=http://host.docker.internal:8000/api/v1 \
-	STITCH_LLM_API_BASE_URL=http://host.docker.internal:8000/api/v1 \
+	SEED_API_BASE_URL=http://host.docker.internal:8000/api/v2 \
 	VITE_GIT_SHA=$(GIT_SHA) \
 	VITE_BUILD_ID=$(BUILD_ID) \
 	VITE_BUILD_TIME=$(BUILD_TIME) \
@@ -126,22 +138,17 @@ stack-api-dev:
 		--profile frontend \
 		--profile tools \
 		--profile seed \
-		--profile friends \
 		up --build \
 		-d
-
-stitch-llm-build:
-	$(UV) build --package stitch-llm
-stitch-llm-test:
-	$(MAKE) uv-test-target PKG=stitch-llm TEST_PATH=deployments/stitch-llm
-stitch-llm-test-exact:
-	$(MAKE) uv-test-target-exact PKG=stitch-llm TEST_PATH=deployments/stitch-llm
 
 seed-test:
 	$(MAKE) uv-test-target PKG=stitch-seed TEST_PATH=deployments/seed
 seed-test-exact:
 	$(MAKE) uv-test-target-exact PKG=stitch-seed TEST_PATH=deployments/seed
 
+# ---------------------------------------------------------------------
+# stitch-frontend
+# ---------------------------------------------------------------------
 FRONTEND_DIR := deployments/stitch-frontend
 NPM := npm --prefix $(FRONTEND_DIR)
 
@@ -151,6 +158,7 @@ FRONTEND_LOCK := $(FRONTEND_DIR)/package-lock.json
 FRONTEND_INSTALL_STAMP := build/frontend.npm-ci.stamp
 FRONTEND_BUILD_STAMP   := build/frontend.build.stamp
 
+# Inputs that should trigger reinstall / rebuild
 FRONTEND_INSTALL_INPUTS := $(FRONTEND_PKG) $(FRONTEND_LOCK)
 
 FRONTEND_BUILD_INPUTS := \
@@ -167,7 +175,7 @@ frontend-dev: $(FRONTEND_INSTALL_STAMP) stack-frontend-dev
 	$(NPM) run dev
 
 stack-frontend-dev:
-	SEED_API_BASE_URL=http://api:8000/api/v1 \
+	SEED_API_BASE_URL=http://api:8000/api/v2 \
 	API_GIT_SHA=$(GIT_SHA) \
 	API_BUILD_ID=$(BUILD_ID) \
 	API_BUILD_TIME=$(BUILD_TIME) \
@@ -176,10 +184,10 @@ stack-frontend-dev:
 		--profile api \
 		--profile tools \
 		--profile seed \
-		--profile friends \
 		up --build \
 		-d
 
+# --- install deps (keyed off lockfile) ---
 frontend-install: $(FRONTEND_INSTALL_STAMP)
 
 $(FRONTEND_INSTALL_STAMP): $(FRONTEND_INSTALL_INPUTS)
@@ -187,6 +195,7 @@ $(FRONTEND_INSTALL_STAMP): $(FRONTEND_INSTALL_INPUTS)
 	$(NPM) ci
 	touch $@
 
+# --- build (incremental) ---
 frontend-build: $(FRONTEND_BUILD_STAMP)
 
 $(FRONTEND_BUILD_STAMP): $(FRONTEND_INSTALL_STAMP) $(FRONTEND_BUILD_INPUTS)
@@ -210,6 +219,9 @@ frontend-clean:
 	rm -rf $(FRONTEND_DIR)/dist $(FRONTEND_DIR)/node_modules \
 	       $(FRONTEND_INSTALL_STAMP) $(FRONTEND_BUILD_STAMP)
 
+# ---------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------
 clean-docker:
 	$(DOCKER_COMPOSE_DEV) --profile "*" down --volumes --remove-orphans
 
@@ -219,12 +231,28 @@ dev-docker:
 reboot-docker: clean-docker
 	$(DOCKER_COMPOSE_DEV) --profile full up --build
 
+# Like reboot-docker, but also brings up the OTel collector + Jaeger. The otel
+# compose file overrides the API to otlp export, so the default `console` path
+# (and a collector-free `make reboot-docker`) is never aimed at an absent
+# collector. Jaeger UI: http://localhost:16686
 reboot-docker-heavy: clean-docker
 	$(DOCKER_COMPOSE_OTEL) --profile full up --build
 
 follow-stack-logs:
 	$(DOCKER_COMPOSE_DEV) --profile full logs -f
 
+# Replace the local database with a backup: the newest production backup, or
+# BACKUP_URL=<full blob URL>. Needs `az login` with read access to the backups
+# container. See deployments/db/README.md.
+#
+# Find or check the backup before touching the database, so a missing
+# permission or a wrong URL leaves the local data alone.
+#
+# On a fresh volume the db health check passes while initdb still runs on a
+# socket-only server, so wait for the real one to accept TCP connections.
+#
+# Rebuild the alembic image so it has this branch's migrations, not those of
+# whenever the stack was last built.
 db-restore:
 	@set -eu; \
 	backup_url="$$(scripts/db_restore.sh resolve --backup-url "$(BACKUP_URL)")"; \
@@ -244,25 +272,27 @@ db-restore:
 .PHONY: build-all
 .PHONY: clean clean-build
 
+# Python (uv)
 .PHONY: py-lint py-test py-test-exact py-format py-format-check py-lock-check py-clean-cache
 .PHONY: py-build py-deployment-test py-deployment-test-exact
 .PHONY: uv-dev uv-sync uv-sync-dev
 .PHONY: uv-test-target uv-test-target-exact
 
+# Packages
 .PHONY: pkg-build pkg-test pkg-test-exact
-.PHONY: pkg-build-auth pkg-test-auth pkg-test-exact-auth
 .PHONY: pkg-build-client pkg-test-client pkg-test-exact-client
-.PHONY: pkg-build-models pkg-test-models pkg-test-exact-models
 .PHONY: pkg-build-ogsi pkg-test-ogsi pkg-test-exact-ogsi
 
+# API
 .PHONY: api-build api-test api-test-exact api-dev stack-api-dev
 .PHONY: alembic-autogenerate alembic-check
 .PHONY: seed-test seed-test-exact
-.PHONY: stitch-llm-build stitch-llm-test stitch-llm-test-exact
 
+# Frontend
 .PHONY: frontend frontend-install frontend-build frontend-test frontend-lint
 .PHONY: frontend-format frontend-format-check
 .PHONY: frontend-dev frontend-clean
 
+# Docker
 .PHONY: clean-docker dev-docker reboot-docker reboot-docker-heavy db-restore
 .PHONY: stack-frontend-dev follow-stack-logs

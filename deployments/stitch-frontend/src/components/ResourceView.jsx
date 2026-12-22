@@ -18,6 +18,10 @@ export default function ResourceView({
   const queryClient = useQueryClient();
   const [inputId, setInputId] = useState(1);
   const id = initialID ?? inputId;
+  // Embedded mode (showControls=false, given a known id) loads right away;
+  // interactive mode waits for the user to click Fetch / press Enter, which
+  // call refetch() directly below — refetch() always runs regardless of
+  // `enabled`, so those still work while this stays false.
   const autoFetch = !showControls && initialID != null;
   const { data, isLoading, isError, error, refetch } = useResource(
     endpoint,
@@ -51,7 +55,7 @@ export default function ResourceView({
       </h1>
       {showControls && (
         <div className="pb-4 font-mono text-xs text-ink-muted">
-          {config.apiBaseUrl}/{endpoint}
+          {config.apiV2BaseUrl}/{endpoint}
         </div>
       )}
 

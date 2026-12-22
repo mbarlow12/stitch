@@ -2,7 +2,6 @@ import asyncio
 import json
 import re
 from typing import Any
-from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
@@ -78,11 +77,14 @@ def _responder(body: dict[str, Any], captured: dict[str, Any] | None = None):
 
 
 def _suggest(
-    session, fields: list[llm.AllowedSuggestionField]
+    fields: list[llm.AllowedSuggestionField],
+    detail_view: llm.OGFieldSuggestable | None = None,
 ) -> list[core_llm.FieldSuggestion]:
     return asyncio.run(
-        llm.og_suggest_missing_field_values(
-            session=session, resource_id=RESOURCE_ID, fields=fields
+        core_llm.suggest_missing_field_values(
+            resource_id=RESOURCE_ID,
+            detail_view=detail_view or _detail_view(),
+            fields=fields,
         )
     )
 
@@ -91,13 +93,6 @@ def _value_schema(body: dict[str, Any]) -> dict[str, Any]:
     schema = body["text"]["format"]["schema"]["properties"]["value"]
     branches = schema.get("anyOf", [schema])
     return {key: value for branch in branches for key, value in branch.items()}
-
-
-@pytest.fixture
-def load_context(mocker: MockerFixture) -> AsyncMock:
-    return mocker.patch.object(
-        llm, "_load_suggestion_context", return_value=_detail_view()
-    )
 
 
 @pytest.mark.parametrize(
@@ -113,13 +108,13 @@ def load_context(mocker: MockerFixture) -> AsyncMock:
     ],
 )
 def test_request_carries_web_search_and_the_field_schema(
-    mocker, mock_session, load_context, field, value, expected_schema
+    mocker, field, value, expected_schema
 ):
     captured: dict[str, Any] = {}
     parsed = {"value": value, "rationale": "Sources agree.", "citations": []}
     _use_client(mocker, _responder(_response_body(parsed), captured))
 
-    _suggest(mock_session, [field])
+    _suggest([field])
 
     assert captured["tools"] == [{"type": "web_search"}]
     assert "web_search_call.action.sources" in captured["include"]
@@ -128,9 +123,7 @@ def test_request_carries_web_search_and_the_field_schema(
     assert expected_schema.items() <= _value_schema(captured).items()
 
 
-def test_result_carries_value_citations_model_and_response(
-    mocker, mock_session, load_context
-):
+def test_result_carries_value_citations_model_and_response(mocker):
     url = "https://example.com/basin"
     parsed = {
         "value": "Midland",
@@ -149,7 +142,7 @@ def test_result_carries_value_citations_model_and_response(
     )
     _use_client(mocker, _responder(body))
 
-    suggestions = _suggest(mock_session, ["basin"])
+    suggestions = _suggest(["basin"])
 
     assert len(suggestions) == 1
     suggestion = suggestions[0]
@@ -162,25 +155,23 @@ def test_result_carries_value_citations_model_and_response(
     assert suggestion.foundry_response["id"] == "resp_1"
 
 
-def test_only_missing_fields_are_requested(mocker, mock_session):
-    mocker.patch.object(
-        llm,
-        "_load_suggestion_context",
-        return_value=_detail_view(basin="Permian", discovery_year=None),
-    )
+def test_only_missing_fields_are_requested(mocker):
     parsed = {"value": 1998, "rationale": "Sources agree.", "citations": []}
     _use_client(mocker, _responder(_response_body(parsed)))
 
-    suggestions = _suggest(mock_session, ["basin", "discovery_year"])
+    suggestions = _suggest(
+        ["basin", "discovery_year"],
+        _detail_view(basin="Permian", discovery_year=None),
+    )
 
     assert [suggestion.field for suggestion in suggestions] == ["discovery_year"]
 
 
-def test_uncited_value_is_dropped(mocker, mock_session, load_context):
+def test_uncited_value_is_dropped(mocker):
     parsed = {"value": "Midland", "rationale": "No public evidence.", "citations": []}
     _use_client(mocker, _responder(_response_body(parsed)))
 
-    suggestions = _suggest(mock_session, ["basin"])
+    suggestions = _suggest(["basin"])
 
     assert suggestions[0].value is None
     assert suggestions[0].citations == []
@@ -195,20 +186,16 @@ def _failing_connection(request: httpx2.Request) -> httpx2.Response:
 
 
 @pytest.mark.parametrize("handler", [_failing_status, _failing_connection])
-def test_request_failures_become_azure_responses_error(
-    mocker, mock_session, load_context, handler
-):
+def test_request_failures_become_azure_responses_error(mocker, handler):
     _use_client(mocker, handler)
 
     with pytest.raises(core_llm.AzureResponsesError):
-        _suggest(mock_session, ["basin"])
+        _suggest(["basin"])
 
 
-def test_missing_message_item_becomes_model_output_error(
-    mocker, mock_session, load_context
-):
+def test_missing_message_item_becomes_model_output_error(mocker):
     body = _response_body({"value": None, "rationale": "", "citations": []}, output=[])
     _use_client(mocker, _responder(body))
 
     with pytest.raises(core_llm.ModelOutputError):
-        _suggest(mock_session, ["basin"])
+        _suggest(["basin"])

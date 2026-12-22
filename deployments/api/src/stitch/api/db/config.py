@@ -33,13 +33,19 @@ class UnitOfWork(AbstractAsyncContextManager):
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
-        if exc_type is not None:
-            await self.rollback()
-        else:
-            await self.commit()
-        if self._session is not None:
-            await self._session.close()
+        session = self.session
+        try:
+            if exc_type is not None:
+                await self.rollback()
+            else:
+                try:
+                    await self.commit()
+                except BaseException:
+                    await self.rollback()
+                    raise
+        finally:
             self._session = None
+            await session.close()
 
     async def commit(self) -> None:
         await self.session.commit()
@@ -61,6 +67,10 @@ def get_engine() -> AsyncEngine:
         slow_query_ms=settings.slow_query_ms,
         log_all_queries=settings.log_all_queries,
     )
+    # Per-query spans (separate from the aggregate timing listener above).
+    # get_engine is @lru_cache'd, so this instruments the engine once per
+    # process — SQLAlchemyInstrumentor is not safely re-entrant per engine.
+    # setup_sqlalchemy_tracing is a no-op when tracing is disabled.
     setup_sqlalchemy_tracing(engine.sync_engine, settings=settings)
     return engine
 

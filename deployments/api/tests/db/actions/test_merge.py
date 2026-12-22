@@ -1,1 +1,6 @@
-class TestMergeResourcesUnit: ...
+class TestMergeResourcesUnit:
+    """
+    test cases:
+    * with mocked session
+      *
+    """

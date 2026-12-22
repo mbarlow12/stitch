@@ -4,20 +4,27 @@ import path from "node:path";
 import { parse } from "@babel/parser";
 
 const SRC = path.resolve(import.meta.dirname, "../src");
-const OUT = path.resolve(import.meta.dirname, "../../../docs/stitch-frontend-package.md");
+const OUT = path.resolve(
+  import.meta.dirname,
+  "../../../docs/stitch-frontend-package.md",
+);
 const MAX_VALUE = 80;
 
 const walk = (dir) =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === "test" || entry.name === "tests" ? [] : walk(full);
-    if (!/\.jsx?$/.test(entry.name) || /\.test\.jsx?$/.test(entry.name)) return [];
+    if (entry.isDirectory())
+      return entry.name === "test" || entry.name === "tests" ? [] : walk(full);
+    if (!/\.jsx?$/.test(entry.name) || /\.test\.jsx?$/.test(entry.name))
+      return [];
     return [full];
   });
 
-const text = (src, node) => src.slice(node.start, node.end).replace(/\s+/g, " ");
+const text = (src, node) =>
+  src.slice(node.start, node.end).replace(/\s+/g, " ");
 const params = (src, fn) => fn.params.map((p) => text(src, p)).join(", ");
-const sig = (src, fn, name) => `${fn.async ? "async " : ""}${name}(${params(src, fn)})`;
+const sig = (src, fn, name) =>
+  `${fn.async ? "async " : ""}${name}(${params(src, fn)})`;
 const clip = (s) => (s.length > MAX_VALUE ? `${s.slice(0, MAX_VALUE)}…` : s);
 
 const value = (src, init) => {
@@ -33,7 +40,10 @@ const value = (src, init) => {
 const fromDeclarator = (src, node) => {
   const { init } = node;
   const name = node.id.name;
-  if (init.type === "FunctionExpression" || init.type === "ArrowFunctionExpression") {
+  if (
+    init.type === "FunctionExpression" ||
+    init.type === "ArrowFunctionExpression"
+  ) {
     return { line: node.loc.start.line, sig: sig(src, init, name) };
   }
   return { line: node.loc.start.line, sig: `${name} = ${value(src, init)}` };
@@ -43,13 +53,15 @@ const fromDeclaration = (src, node) => {
   if (node.type === "FunctionDeclaration") {
     return [{ line: node.loc.start.line, sig: sig(src, node, node.id.name) }];
   }
-  if (node.type === "VariableDeclaration") return node.declarations.map((d) => fromDeclarator(src, d));
+  if (node.type === "VariableDeclaration")
+    return node.declarations.map((d) => fromDeclarator(src, d));
   throw new Error(`unexpected declaration: ${node.type}`);
 };
 
 const fromBinding = (src, body, name) => {
   for (const node of body) {
-    const decl = node.type === "ExportNamedDeclaration" ? node.declaration : node;
+    const decl =
+      node.type === "ExportNamedDeclaration" ? node.declaration : node;
     if (!decl) continue;
     if (decl.type === "FunctionDeclaration" && decl.id.name === name) {
       return { line: decl.loc.start.line, sig: sig(src, decl, name) };
@@ -64,7 +76,8 @@ const fromBinding = (src, body, name) => {
 
 const members = (src, body) =>
   body.flatMap((node) => {
-    if (node.type === "ExportNamedDeclaration") return fromDeclaration(src, node.declaration);
+    if (node.type === "ExportNamedDeclaration")
+      return fromDeclaration(src, node.declaration);
     if (node.type !== "ExportDefaultDeclaration") return [];
     const decl = node.declaration;
     if (decl.type === "Identifier") return [fromBinding(src, body, decl.name)];

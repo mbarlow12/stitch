@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from stitch.api.v2 import create_v2_app
+from stitch.api.v2.app import create_v2_app
 
 
 def main() -> None:

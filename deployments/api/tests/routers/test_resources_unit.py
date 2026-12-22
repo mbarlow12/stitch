@@ -1,3 +1,4 @@
+"""Unit tests for resources router with mocked dependencies."""
 
 from unittest.mock import AsyncMock, patch
 
@@ -11,6 +12,7 @@ from tests.factories import ResourceCreateFactory, SourceFactory
 
 
 class TestGetResourceUnit:
+    """Unit tests for GET /resources/{id} endpoint."""
 
     @pytest.mark.anyio
     async def test_returns_resource_when_found(
@@ -20,13 +22,14 @@ class TestGetResourceUnit:
         og_res_fact: ResourceCreateFactory,
         source_maker: SourceFactory,
     ):
+        """GET /resources/{id} returns resource from repository."""
         expected = og_res_fact(
             id=42,
             empty=False,
             view=OilGasFieldBase(name="Found Resource", country="USA"),
         )
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.get_resolved = AsyncMock(return_value=expected)
 
             response = await client.get("/oil-gas-fields/42")
@@ -34,13 +37,15 @@ class TestGetResourceUnit:
         assert response.status_code == 200
         view_data = response.json()
         assert view_data["id"] == 42
-        assert view_data["name"] == "Found Resource"
+        assert view_data["data"]["name"] == "Found Resource"
+        # Requested id matches the resolved id, so no redirect flag is set.
         assert view_data["requested_resource_id"] is None
 
     @pytest.mark.anyio
     async def test_returns_404_when_not_found(self, client, mock_uow):
+        """GET /resources/{id} returns 404 when resource not found."""
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.get_resolved = AsyncMock(
                 side_effect=HTTPException(
                     status_code=HTTP_404_NOT_FOUND,
@@ -55,6 +60,7 @@ class TestGetResourceUnit:
 
 
 class TestCreateResourceUnit:
+    """Unit tests for POST /resources/ endpoint."""
 
     @pytest.mark.anyio
     async def test_creates_resource_with_user(
@@ -65,16 +71,17 @@ class TestCreateResourceUnit:
         og_res_fact: ResourceCreateFactory,
         source_maker: SourceFactory,
     ):
+        """POST /resources/ calls repo.create with user and data."""
         src = source_maker(id=1, source="wm")
         expected = og_res_fact(id=123, source_data=[src])
         in_src = source_maker(source="wm", name="New Resource")
         resource_in = og_res_fact(empty=True, source_data=[in_src])
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.create = AsyncMock(return_value=expected)
 
             response = await client.post(
-                "/oil-gas-fields/", json=resource_in.model_dump(mode="json")
+                "/oil-gas-fields", json=resource_in.model_dump(mode="json")
             )
 
         assert response.status_code == 200
@@ -92,16 +99,17 @@ class TestCreateResourceUnit:
         source_maker: SourceFactory,
         og_res_fact: ResourceCreateFactory,
     ):
+        """POST /resources/ returns the created resource entity."""
         src = source_maker(id=1, source="wm", name="Created Resource")
         expected = og_res_fact(id=456, source_data=[src])
         src_in = source_maker(managed=False, source="wm", name="Created Resource")
         resource_in = og_res_fact(empty=True, source_data=[src_in])
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.create = AsyncMock(return_value=expected)
 
             response = await client.post(
-                "/oil-gas-fields/", json=resource_in.model_dump(mode="json")
+                "/oil-gas-fields", json=resource_in.model_dump(mode="json")
             )
 
         assert response.status_code == 200
@@ -114,13 +122,15 @@ class TestCreateResourceUnit:
 
     @pytest.mark.anyio
     async def test_validates_request_body(self, client, mock_uow):
+        """POST /resources/ returns 422 for invalid request body with bad source_data."""
 
-        response = await client.post("/oil-gas-fields/", json={"label": 123})
+        response = await client.post("/oil-gas-fields", json={"label": 123})
 
         assert response.status_code == 422
 
 
 class TestGetAllResourcesUnit:
+    """Unit tests for GET /oil-gas-fields paginated endpoint."""
 
     @pytest.mark.anyio
     async def test_returns_paginated_response(
@@ -128,6 +138,7 @@ class TestGetAllResourcesUnit:
         client,
         mock_uow,
     ):
+        """GET /oil-gas-fields returns envelope with items and metadata."""
         list_items = [
             OGFieldListItemView(
                 id=i,
@@ -137,10 +148,10 @@ class TestGetAllResourcesUnit:
             for i in range(10, 13)
         ]
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.query = AsyncMock(return_value=(list_items, 3))
 
-            response = await client.get("/oil-gas-fields/")
+            response = await client.get("/oil-gas-fields")
 
         assert response.status_code == 200
         data = response.json()
@@ -155,11 +166,12 @@ class TestGetAllResourcesUnit:
         client,
         mock_uow,
     ):
+        """GET /oil-gas-fields?page=2&page_size=10 passes params to query."""
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
-            response = await client.get("/oil-gas-fields/?page=2&page_size=10")
+            response = await client.get("/oil-gas-fields?page=2&page_size=10")
 
         assert response.status_code == 200
         mock_repo.query.assert_awaited_once()
@@ -170,13 +182,14 @@ class TestGetAllResourcesUnit:
 
 
 class TestListResourcesMultiValueFiltersUnit:
+    """A repeated filter param must reach the query as every value, not the last."""
 
     @pytest.mark.anyio
     async def test_repeated_filter_param_keeps_every_value(self, client, mock_uow):
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
-            response = await client.get("/oil-gas-fields/?country=NOR&country=SAU")
+            response = await client.get("/oil-gas-fields?country=NOR&country=SAU")
 
         assert response.status_code == 200
         params = mock_repo.query.call_args.kwargs["params"]
@@ -184,21 +197,23 @@ class TestListResourcesMultiValueFiltersUnit:
 
     @pytest.mark.anyio
     async def test_single_filter_param_still_works(self, client, mock_uow):
+        """Old single-valued URLs and bookmarks keep working."""
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
-            response = await client.get("/oil-gas-fields/?country=NOR")
+            response = await client.get("/oil-gas-fields?country=NOR")
 
         assert response.status_code == 200
         assert mock_repo.query.call_args.kwargs["params"].country == ["NOR"]
 
 
 class TestGetResourceFilterOptionsUnit:
+    """Unit tests for GET /oil-gas-fields/filter-options endpoint."""
 
     @pytest.mark.anyio
     async def test_returns_filter_options(self, client, mock_uow):
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=["Permian"],
@@ -228,7 +243,7 @@ class TestGetResourceFilterOptionsUnit:
         client,
         mock_uow,
     ):
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=[],
@@ -251,8 +266,9 @@ class TestGetResourceFilterOptionsUnit:
 
     @pytest.mark.anyio
     async def test_passes_filter_params(self, client, mock_uow):
+        """The current selections reach the action, so options can cascade."""
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=[],
@@ -277,8 +293,9 @@ class TestGetResourceFilterOptionsUnit:
 
     @pytest.mark.anyio
     async def test_no_query_string_still_works(self, client, mock_uow):
+        """Every param is optional: callers that send none are unaffected."""
 
-        with patch("stitch.api.routers.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=[],
