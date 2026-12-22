@@ -9,7 +9,7 @@ from tests.factories import ResourceCreateFactory
 from stitch.api.auth.permissions import RESOURCE_READ, SERVICE_LLM_SUGGEST
 from stitch.api.db import link_actions
 from stitch.api.main import app
-from stitch.api.v2 import oil_gas_fields
+from stitch.api.routers import oil_gas_fields
 from stitch.core.llm import AzureResponsesError, FieldSuggestion, LLMConfigurationError
 
 FIELDS = "/oil-gas-fields"

@@ -14,8 +14,12 @@ from stitch.api.db.errors import (
     SourceNotFoundError,
 )
 
-from .routers import og_field_merge_router, og_field_router, og_field_source_router
-from .routers._util import error_response
+from stitch.api.routers.draft import (
+    og_field_merge_router,
+    og_field_router,
+    og_field_source_router,
+)
+from stitch.api.routers.draft._util import error_response
 
 _ERROR_STATUS: dict[type[Exception], int] = {
     InvalidActionError: HTTP_400_BAD_REQUEST,

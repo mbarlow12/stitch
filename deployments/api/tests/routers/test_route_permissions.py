@@ -15,7 +15,7 @@ from stitch.api.auth.permissions import (
     SERVICE_LLM_SUGGEST,
 )
 from stitch.api.routers import auth, health
-from stitch.api.v2 import oil_gas_fields
+from stitch.api.routers import oil_gas_fields
 
 PUBLIC = None
 

@@ -33,7 +33,7 @@ from .settings import Settings, get_settings
 
 from .routers.auth import router as auth_router
 from .routers.health import router as health_router
-from .v2.oil_gas_fields import router as ogfield_resource_router
+from .routers.oil_gas_fields import router as ogfield_resource_router
 
 base_router = APIRouter(prefix="/api/v2")
 base_router.include_router(auth_router)
