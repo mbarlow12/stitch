@@ -42,7 +42,6 @@ async def _db_unavailable_handler(
 
 
 def create_v2_app() -> FastAPI:
-    """Build the draft API in ``v2/routers``. Not mounted by ``main.create_app``."""
     application = FastAPI(title="Stitch API", version="2")
     router = APIRouter(
         prefix="/oil-gas-fields",

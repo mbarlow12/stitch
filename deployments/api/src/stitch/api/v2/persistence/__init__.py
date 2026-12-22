@@ -1,9 +1,3 @@
-"""The interface between v2's route handlers and the database.
-
-Handlers depend on ``PersistenceDep`` and never see a session. All of a
-request's repositories share one unit of work, which commits when the handler
-returns and rolls back if it raises.
-"""
 
 from dataclasses import dataclass
 from typing import Annotated
@@ -27,10 +21,6 @@ class OilGasFieldPersistence:
     _uow: UnitOfWork
 
     async def release(self) -> None:
-        """Discard uncommitted work and free the database connection.
-
-        Call before slow non-database work, so other requests aren't blocked.
-        """
         await self._uow.rollback()
 
 

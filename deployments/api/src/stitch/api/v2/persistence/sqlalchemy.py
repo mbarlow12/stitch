@@ -82,8 +82,6 @@ class SQLAlchemyResourceRepository:
     async def get_detail(
         self, id: int, visibility: frozenset[Visibility]
     ) -> OGFieldDetailView:
-        """A merged-away ``id`` returns the resource it was merged into, with
-        ``requested_resource_id`` set to ``id``."""
         resource = await resources.get_resolved(
             session=self._session, id=id, licensed_sources=visibility
         )
@@ -139,7 +137,6 @@ class SQLAlchemyResourceRepository:
         resource = await resources.get_resolved(self._session, id, visibility)
         return llm.OGFieldSuggestable(**resource_to_detail_view(resource).model_dump())
 
-    # Used only by the draft API in v2/routers, which isn't mounted.
 
     async def get(self, id: int, visibility: frozenset[Visibility]) -> ResourceDetail:
         resource = await resources.get_resolved(self._session, id, visibility)
@@ -235,7 +232,6 @@ class SQLAlchemySourceRepository:
             session=self._session, id=id, licensed_sources=visibility
         )
 
-    # Used only by the draft API in v2/routers, which isn't mounted.
 
     async def create(
         self, user: AuthenticatedUser, source: OGFieldSource
@@ -288,7 +284,6 @@ class SQLAlchemyMergeRepository:
     async def create_many(
         self, user: User, groups: Sequence[live.MergeCandidateCreateRequest]
     ) -> live.MergesCreatedResponse:
-        """Queue each group, skipping any that already has a merge."""
         queued = await merges.existing_candidate_resource_sets(session=self._session)
         created: list[live.MergeCandidateView] = []
         skipped: list[list[int]] = []
@@ -339,7 +334,6 @@ class SQLAlchemyMergeRepository:
             request=live.MergeCandidateReviewRequest(review_notes=request.review_notes),
         )
 
-    # Used only by the draft API in v2/routers, which isn't mounted.
 
     async def create(self, user: AuthenticatedUser, request: MergeCreate) -> Merge:
         created = await merges.create_merge_candidate(self._session, user, request)

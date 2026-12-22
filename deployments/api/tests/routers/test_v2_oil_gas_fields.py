@@ -1,4 +1,3 @@
-"""v2 oil & gas field routes (real SQLite)."""
 
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -40,8 +39,6 @@ class TestHealthAndAuth:
 
         resp = await client.get("/health/details")
 
-        # Status is 503 here (the endpoint pings a real database the tests
-        # don't have); only the start time matters.
         assert resp.json()["runtime"]["started_at"] == started_at.isoformat()
 
 

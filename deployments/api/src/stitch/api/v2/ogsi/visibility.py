@@ -3,7 +3,6 @@ from typing import get_args
 from stitch.api.v2.typings import TokenClaims
 from stitch.ogsi.model.types import OGSISrcKey
 
-# Source keys stand in for visibility values until sources store them separately.
 type Visibility = OGSISrcKey
 
 SOURCE_READ_PREFIX = "source:read:"

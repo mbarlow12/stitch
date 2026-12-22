@@ -74,7 +74,6 @@ class ResourceRepository(Protocol):
         self, id: int, visibility: frozenset[Visibility]
     ) -> llm.OGFieldSuggestable: ...
 
-    # Used only by the draft API in v2/routers, which isn't mounted.
     async def get(
         self, id: int, visibility: frozenset[Visibility]
     ) -> ResourceDetail: ...
@@ -114,7 +113,6 @@ class SourceRepository(Protocol):
         self, id: int, visibility: frozenset[Visibility]
     ) -> OGFieldSource: ...
 
-    # Used only by the draft API in v2/routers, which isn't mounted.
     async def create(
         self, user: AuthenticatedUser, source: OGFieldSource
     ) -> OGFieldSourceView: ...
@@ -149,7 +147,6 @@ class MergeRepository(Protocol):
         self, id: int, user: User, request: live.MergeReviewRequest
     ) -> live.MergeCandidateView: ...
 
-    # Used only by the draft API in v2/routers, which isn't mounted.
     async def create(self, user: AuthenticatedUser, request: MergeCreate) -> Merge: ...
     async def list(
         self, visibility: frozenset[Visibility], resource_id: int | None = None

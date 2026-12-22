@@ -1,4 +1,3 @@
-"""Unit tests for oil-gas-field source routes."""
 
 from unittest.mock import AsyncMock, patch
 
@@ -10,7 +9,6 @@ from tests.utils import make_source_record
 
 
 class TestQuerySourcesUnit:
-    """Unit tests for GET /oil-gas-fields/sources paginated endpoint."""
 
     @pytest.mark.anyio
     async def test_returns_paginated_response(self, client, mock_uow):

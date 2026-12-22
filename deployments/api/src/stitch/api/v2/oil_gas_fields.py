@@ -1,9 +1,3 @@
-"""v2 oil & gas field routes.
-
-Routes are matched in declaration order and ``{id}`` matches any segment, so
-the fixed paths (``/filter-options``, ``/sources``, ``/merges``...) must stay
-above the ``/{id}`` routes at the bottom of this file.
-"""
 
 from typing import Annotated
 
@@ -134,11 +128,6 @@ async def create_merges(
     user: Annotated[AuthenticatedUser, Depends(require_user(MERGE_CANDIDATE_CREATE))],
     request: list[MergeCandidateCreateRequest],
 ) -> MergesCreatedResponse:
-    """Queue one or more merges for review.
-
-    A group that already has a merge (whatever its status) is skipped and
-    returned in ``skipped``. Any other invalid group fails the whole request.
-    """
     return await persistence.merges.create_many(user, request)
 
 
@@ -148,8 +137,6 @@ async def suggest_merges(
     persistence: PersistenceDep,
     user: Annotated[AuthenticatedUser, Depends(require_user(MERGE_CANDIDATE_CREATE))],
 ) -> MergeSuggestions:
-    """Groups of likely duplicates that aren't queued yet. To queue them all,
-    POST the groups to ``/merges``."""
     return await persistence.merges.suggest_groups(licensed_sources(user.claims))
 
 
@@ -171,11 +158,9 @@ async def review_merge(
     id: int,
     request: MergeReviewRequest,
 ) -> MergeCandidateView:
-    """Approve or deny a pending merge. Approving merges the resources."""
     return await persistence.merges.review(id, user, request)
 
 
-# --- Routes under /{id} stay below every fixed path. ---
 
 
 @router.get("/{id}", response_model=OGFieldDetailView)
@@ -185,8 +170,6 @@ async def get_resource(
     user: Annotated[AuthenticatedUser, Depends(require_user(RESOURCE_READ))],
     id: int,
 ) -> OGFieldDetailView:
-    """The resource's detail view. A merged-away ``id`` returns the resource it
-    was merged into, with ``requested_resource_id`` set to ``id``."""
     return await persistence.resources.get_detail(id, licensed_sources(user.claims))
 
 
@@ -197,7 +180,6 @@ async def list_resource_sources(
     user: Annotated[AuthenticatedUser, Depends(require_user(RESOURCE_READ))],
     id: int,
 ) -> list[OGFieldSource]:
-    """The sources the caller can see on resource ``id`` (following merges)."""
     return await persistence.resources.list_sources(id, licensed_sources(user.claims))
 
 
@@ -211,7 +193,6 @@ async def create_resource_source(
     id: int,
     source: OGFieldSource,
 ) -> OGFieldSourceView:
-    """Create a source and attach it to resource ``id``."""
     return await persistence.resources.create_source(id, user, source)
 
 
@@ -228,7 +209,6 @@ async def suggest_field_values(
     context = await persistence.resources.get_suggestion_context(
         id, licensed_sources(claims)
     )
-    # LLM calls can be slow; release the DB connection so other requests aren't blocked.
     await persistence.release()
 
     try:
@@ -254,8 +234,6 @@ async def list_field_source_values(
     )
 
 
-# Requires read access to every source: reordering rewrites the field's whole
-# ordering, including sources the caller might not see.
 @router.put(
     "/{id}/fields/{field}/sources/priority",
     response_model=list[OGFieldSourceValueView],
