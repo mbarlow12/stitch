@@ -29,7 +29,7 @@ class TestGetResourceUnit:
             view=OilGasFieldBase(name="Found Resource", country="USA"),
         )
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.get_resolved = AsyncMock(return_value=expected)
 
             response = await client.get("/oil-gas-fields/42")
@@ -45,7 +45,7 @@ class TestGetResourceUnit:
     async def test_returns_404_when_not_found(self, client, mock_uow):
         """GET /resources/{id} returns 404 when resource not found."""
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.get_resolved = AsyncMock(
                 side_effect=HTTPException(
                     status_code=HTTP_404_NOT_FOUND,
@@ -77,7 +77,7 @@ class TestCreateResourceUnit:
         in_src = source_maker(source="wm", name="New Resource")
         resource_in = og_res_fact(empty=True, source_data=[in_src])
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.create = AsyncMock(return_value=expected)
 
             response = await client.post(
@@ -105,7 +105,7 @@ class TestCreateResourceUnit:
         src_in = source_maker(managed=False, source="wm", name="Created Resource")
         resource_in = og_res_fact(empty=True, source_data=[src_in])
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.create = AsyncMock(return_value=expected)
 
             response = await client.post(
@@ -148,7 +148,7 @@ class TestGetAllResourcesUnit:
             for i in range(10, 13)
         ]
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=(list_items, 3))
 
             response = await client.get("/oil-gas-fields")
@@ -168,7 +168,7 @@ class TestGetAllResourcesUnit:
     ):
         """GET /oil-gas-fields?page=2&page_size=10 passes params to query."""
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
             response = await client.get("/oil-gas-fields?page=2&page_size=10")
@@ -186,7 +186,7 @@ class TestListResourcesMultiValueFiltersUnit:
 
     @pytest.mark.anyio
     async def test_repeated_filter_param_keeps_every_value(self, client, mock_uow):
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
             response = await client.get("/oil-gas-fields?country=NOR&country=SAU")
@@ -199,7 +199,7 @@ class TestListResourcesMultiValueFiltersUnit:
     async def test_single_filter_param_still_works(self, client, mock_uow):
         """Old single-valued URLs and bookmarks keep working."""
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
             response = await client.get("/oil-gas-fields?country=NOR")
@@ -213,7 +213,7 @@ class TestGetResourceFilterOptionsUnit:
 
     @pytest.mark.anyio
     async def test_returns_filter_options(self, client, mock_uow):
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=["Permian"],
@@ -243,7 +243,7 @@ class TestGetResourceFilterOptionsUnit:
         client,
         mock_uow,
     ):
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=[],
@@ -268,7 +268,7 @@ class TestGetResourceFilterOptionsUnit:
     async def test_passes_filter_params(self, client, mock_uow):
         """The current selections reach the action, so options can cascade."""
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=[],
@@ -295,7 +295,7 @@ class TestGetResourceFilterOptionsUnit:
     async def test_no_query_string_still_works(self, client, mock_uow):
         """Every param is optional: callers that send none are unaffected."""
 
-        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
             mock_repo.filter_options = AsyncMock(
                 return_value=dict(
                     basin=[],

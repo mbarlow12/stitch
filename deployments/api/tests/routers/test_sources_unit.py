@@ -14,7 +14,7 @@ class TestQuerySourcesUnit:
 
     @pytest.mark.anyio
     async def test_returns_paginated_response(self, client, mock_uow):
-        with patch("stitch.api.v2.oil_gas_fields.source_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.sources") as mock_repo:
             mock_repo.query = AsyncMock(return_value=([], 0))
 
             response = await client.get("/oil-gas-fields/sources")
@@ -37,7 +37,7 @@ class TestSourceDetailUnit:
             source_record=make_source_record({"source": "gem", "name": "Alpha"}),
         )
 
-        with patch("stitch.api.v2.oil_gas_fields.source_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.sources") as mock_repo:
             mock_repo.get_source_detail = AsyncMock(return_value=source)
 
             response = await client.get("/oil-gas-fields/sources/1")
@@ -49,7 +49,7 @@ class TestSourceDetailUnit:
 
     @pytest.mark.anyio
     async def test_hidden_or_missing_source_returns_404(self, client, mock_uow):
-        with patch("stitch.api.v2.oil_gas_fields.source_actions") as mock_repo:
+        with patch("stitch.api.v2.persistence.sqlalchemy.sources") as mock_repo:
             mock_repo.get_source_detail = AsyncMock(
                 side_effect=SourceNotFoundError("x")
             )

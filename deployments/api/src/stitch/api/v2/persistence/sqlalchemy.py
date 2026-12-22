@@ -1,4 +1,7 @@
+from collections.abc import Sequence
+
 from sqlalchemy.ext.asyncio import AsyncSession
+from stitch.api import entities as live
 from stitch.api import llm
 from stitch.api.db import link_actions
 from stitch.api.db import merge_candidate_actions as merges
@@ -8,8 +11,11 @@ from stitch.api.db.utils import OG_FIELD_SOURCE_VIEW_ADAPTER, resource_to_detail
 from stitch.api.entities import (
     MergeCandidateStatus,
     OGFieldFilterOptionsResponse,
+    OGFieldFilterParams,
     OGFieldQueryParams,
     OGFieldResourceQueryParams,
+    PaginatedResponse,
+    User,
 )
 from stitch.api.v2.entities import (
     FieldPriority,
@@ -29,12 +35,111 @@ from stitch.api.v2.entities import (
 )
 from stitch.api.v2.ogsi.visibility import Visibility
 from stitch.api.v2.typings import AuthenticatedUser
-from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
+from stitch.ogsi.model import (
+    OGFieldDetailView,
+    OGFieldListItemView,
+    OGFieldName,
+    OGFieldResource,
+    OGFieldResourceView,
+    OGFieldSource,
+    OGFieldSourceValueView,
+    OGFieldSourceView,
+)
 
 
 class SQLAlchemyResourceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def list_page(
+        self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
+    ) -> PaginatedResponse[OGFieldListItemView]:
+        items, total_count = await resources.query(
+            session=self._session, params=params, licensed_sources=visibility
+        )
+        return PaginatedResponse(
+            items=items,
+            total_count=total_count,
+            page=params.page,
+            page_size=params.page_size,
+        )
+
+    async def filter_options(
+        self, params: OGFieldFilterParams, visibility: frozenset[Visibility]
+    ) -> OGFieldFilterOptionsResponse:
+        options = await resources.filter_options(
+            session=self._session, params=params, licensed_sources=visibility
+        )
+        return OGFieldFilterOptionsResponse(**options)
+
+    async def create_resource(
+        self, user: User, resource: OGFieldResource
+    ) -> OGFieldResourceView:
+        return await resources.create(
+            session=self._session, user=user, resource=resource
+        )
+
+    async def get_detail(
+        self, id: int, visibility: frozenset[Visibility]
+    ) -> OGFieldDetailView:
+        """A merged-away ``id`` returns the resource it was merged into, with
+        ``requested_resource_id`` set to ``id``."""
+        resource = await resources.get_resolved(
+            session=self._session, id=id, licensed_sources=visibility
+        )
+        return resource_to_detail_view(
+            resource=resource,
+            requested_resource_id=id if resource.id != id else None,
+        )
+
+    async def list_sources(
+        self, id: int, visibility: frozenset[Visibility]
+    ) -> list[OGFieldSource]:
+        resource = await resources.get_resolved(
+            session=self._session, id=id, licensed_sources=visibility
+        )
+        return list(resource.source_data)
+
+    async def create_source(
+        self, id: int, user: User, source: OGFieldSource
+    ) -> OGFieldSourceView:
+        return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(
+            await sources.create_and_attach_source(
+                session=self._session, user=user, source=source, resource_id=id
+            )
+        )
+
+    async def list_field_values(
+        self, id: int, field: OGFieldName, visibility: frozenset[Visibility]
+    ) -> list[OGFieldSourceValueView]:
+        return await resources.field_source_values(
+            session=self._session, id=id, field=field, licensed_sources=visibility
+        )
+
+    async def reorder_field_values(
+        self,
+        id: int,
+        user: User,
+        field: OGFieldName,
+        ordered_source_pks: Sequence[int],
+        visibility: frozenset[Visibility],
+    ) -> list[OGFieldSourceValueView]:
+        return await resources.set_field_source_priority(
+            session=self._session,
+            user=user,
+            id=id,
+            field=field,
+            ordered_source_pks=ordered_source_pks,
+            licensed_sources=visibility,
+        )
+
+    async def get_suggestion_context(
+        self, id: int, visibility: frozenset[Visibility]
+    ) -> llm.OGFieldSuggestable:
+        resource = await resources.get_resolved(self._session, id, visibility)
+        return llm.OGFieldSuggestable(**resource_to_detail_view(resource).model_dump())
+
+    # Used only by the draft API in v2/routers, which isn't mounted.
 
     async def get(self, id: int, visibility: frozenset[Visibility]) -> ResourceDetail:
         resource = await resources.get_resolved(self._session, id, visibility)
@@ -105,16 +210,32 @@ class SQLAlchemyResourceRepository:
             visibility,
         )
 
-    async def get_suggestion_context(
-        self, id: int, visibility: frozenset[Visibility]
-    ) -> llm.OGFieldSuggestable:
-        resource = await resources.get_resolved(self._session, id, visibility)
-        return llm.OGFieldSuggestable(**resource_to_detail_view(resource).model_dump())
-
 
 class SQLAlchemySourceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def list_page(
+        self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
+    ) -> PaginatedResponse[OGFieldSourceView]:
+        items, total_count = await sources.query(
+            session=self._session, params=params, licensed_sources=visibility
+        )
+        return PaginatedResponse(
+            items=list(items),
+            total_count=total_count,
+            page=params.page,
+            page_size=params.page_size,
+        )
+
+    async def get_record(
+        self, id: int, visibility: frozenset[Visibility]
+    ) -> OGFieldSource:
+        return await sources.get_source_detail(
+            session=self._session, id=id, licensed_sources=visibility
+        )
+
+    # Used only by the draft API in v2/routers, which isn't mounted.
 
     async def create(
         self, user: AuthenticatedUser, source: OGFieldSource
@@ -154,6 +275,71 @@ class SQLAlchemySourceRepository:
 class SQLAlchemyMergeRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def list_page(
+        self,
+        params: live.MergeCandidateQueryParams,
+        visibility: frozenset[Visibility],
+    ) -> live.MergeCandidatePage:
+        return await merges.list_merge_candidates(
+            session=self._session, params=params, licensed_sources=visibility
+        )
+
+    async def create_many(
+        self, user: User, groups: Sequence[live.MergeCandidateCreateRequest]
+    ) -> live.MergesCreatedResponse:
+        """Queue each group, skipping any that already has a merge."""
+        queued = await merges.existing_candidate_resource_sets(session=self._session)
+        created: list[live.MergeCandidateView] = []
+        skipped: list[list[int]] = []
+        for group in groups:
+            resource_set = frozenset(group.resource_ids)
+            if resource_set in queued:
+                skipped.append(group.resource_ids)
+                continue
+            queued.add(resource_set)
+            created.append(
+                await merges.create_merge_candidate(
+                    session=self._session, user=user, request=group
+                )
+            )
+        return live.MergesCreatedResponse(created=created, skipped=skipped)
+
+    async def suggest_groups(
+        self, visibility: frozenset[Visibility]
+    ) -> live.MergeSuggestions:
+        groups = await link_actions.match(
+            session=self._session, licensed_sources=visibility
+        )
+        queued = await merges.existing_candidate_resource_sets(session=self._session)
+        new_groups = [list(group) for group in groups if frozenset(group) not in queued]
+        return live.MergeSuggestions(
+            groups=new_groups, already_queued=len(groups) - len(new_groups)
+        )
+
+    async def get_detail(
+        self, id: int, visibility: frozenset[Visibility]
+    ) -> live.MergeCandidateDetailView:
+        return await merges.get_merge_candidate(
+            session=self._session, candidate_id=id, licensed_sources=visibility
+        )
+
+    async def review(
+        self, id: int, user: User, request: live.MergeReviewRequest
+    ) -> live.MergeCandidateView:
+        decide = (
+            merges.approve_merge_candidate
+            if request.status == MergeCandidateStatus.APPROVED
+            else merges.deny_merge_candidate
+        )
+        return await decide(
+            session=self._session,
+            user=user,
+            candidate_id=id,
+            request=live.MergeCandidateReviewRequest(review_notes=request.review_notes),
+        )
+
+    # Used only by the draft API in v2/routers, which isn't mounted.
 
     async def create(self, user: AuthenticatedUser, request: MergeCreate) -> Merge:
         created = await merges.create_merge_candidate(self._session, user, request)
