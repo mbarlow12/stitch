@@ -1,68 +1,62 @@
-
-from __future__ import annotations
-
-from typing import Any, cast
-from uuid import UUID
+from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
-    DDL,
+    BigInteger,
     CheckConstraint,
     Column,
+    DateTime,
+    Double,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
-    Integer,
-    PrimaryKeyConstraint,
+    MetaData,
     String,
     Table,
     UniqueConstraint,
-    Uuid,
-    and_,
-    event,
+    func,
 )
-from sqlalchemy.orm import (
-    DeclarativeBase,
-    Mapped,
-    foreign,
-    mapped_column,
-    relationship,
-)
-from stitch.api.db.model.types import (
-    PORTABLE_FLOAT,
-    PORTABLE_JSON,
-    PORTABLE_JSON_NULL,
-)
-from stitch.ogsi.model import OGSISrcKey
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from .state_sync import state_sync_statements
+from stitch.api.entities import FILTER_OPTION_FIELDS, MergeCandidateStatus
+from stitch.ogsi.model import OGFieldName, OGSISrcKey
 
 
-class Base(DeclarativeBase): ...
+class Base(DeclarativeBase):
+    metadata = MetaData(
+        naming_convention={
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "pk": "pk_%(table_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_N_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+        }
+    )
+    type_annotation_map = {datetime: DateTime(timezone=True), float: Double}
+
+
+class Audited:
+    created: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now()
+    )
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    last_updated_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
 
 
 class Visibility(Base):
     __tablename__ = "visibilities"
-    __table_args__ = (UniqueConstraint("name", name="uq_visibilities_name"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(128), nullable=False)
-
-
-user_visibilities = Table(
-    "user_visibilities",
-    Base.metadata,
-    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
-    Column("visibility_id", ForeignKey("visibilities.id"), primary_key=True),
-)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
 
 
 class VisibilitySet(Base):
-
     __tablename__ = "visibility_sets"
-    __table_args__ = (UniqueConstraint("name", name="uq_visibility_sets_name"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
 
 
 visibility_set_members = Table(
@@ -75,65 +69,46 @@ visibility_set_members = Table(
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("sub", name="uq_users_sub"),)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    sub: Mapped[str] = mapped_column(String(255), nullable=False)
-    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
-
-    visibilities: Mapped[list[Visibility]] = relationship(
-        secondary=user_visibilities, lazy="selectin"
-    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sub: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str | None]
+    email: Mapped[str | None]
+    visibility_set_id: Mapped[int] = mapped_column(ForeignKey("visibility_sets.id"))
 
 
-class OilGasFieldAttributes(Base):
-    __tablename__ = "oil_gas_field_attributes"
-    __table_args__ = (
-        UniqueConstraint("attribute_name", name="uq_oil_gas_field_attribute_name"),
-    )
+class OilGasFieldSourceDataset(Base):
+    __tablename__ = "oil_gas_field_source_datasets"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    attribute_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[OGSISrcKey] = mapped_column(String, unique=True)
+    visibility_id: Mapped[int] = mapped_column(ForeignKey("visibilities.id"))
+    default_priority: Mapped[int] = mapped_column(unique=True)
 
 
-class OilGasFieldSource(Base):
+class OilGasFieldSource(Audited, Base):
     __tablename__ = "oil_gas_field_sources"
 
-    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
-    origin: Mapped[OGSISrcKey] = mapped_column(String(10), nullable=False)
-    visibility_id: Mapped[int] = mapped_column(
-        ForeignKey("visibilities.id"), nullable=False
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(
+        ForeignKey("oil_gas_field_source_datasets.id")
     )
-
-    values: Mapped[list[OilGasFieldSourceValue]] = relationship(
-        cascade="all, delete-orphan", lazy="selectin"
-    )
-
-
-class OilGasFieldSourceValue(Base):
-    __tablename__ = "oil_gas_field_source_values"
-
-    source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("oil_gas_field_sources.id"), primary_key=True
-    )
-    attribute_id: Mapped[int] = mapped_column(
-        ForeignKey("oil_gas_field_attributes.id"), primary_key=True
-    )
-    value_text: Mapped[str | None] = mapped_column(String, nullable=True)
-    value_num: Mapped[float | None] = mapped_column(PORTABLE_FLOAT, nullable=True)
-    value_json: Mapped[Any | None] = mapped_column(PORTABLE_JSON_NULL, nullable=True)
+    attributes: Mapped[dict[OGFieldName, Any]] = mapped_column(JSONB)
 
     __table_args__ = (
         CheckConstraint(
-            "(CASE WHEN value_text IS NOT NULL THEN 1 ELSE 0 END"
-            " + CASE WHEN value_num IS NOT NULL THEN 1 ELSE 0 END"
-            " + CASE WHEN value_json IS NOT NULL THEN 1 ELSE 0 END) = 1",
-            name="ck_source_value_exactly_one",
+            """NOT jsonb_path_exists(attributes, 'strict $.* ? (@ == null || @ == "")')""",
+            name="attributes_not_blank",
         ),
-        CheckConstraint("value_text <> ''", name="ck_source_value_text_nonempty"),
-        Index("ix_source_value_attr_text", "attribute_id", "value_text"),
-        Index("ix_source_value_attr_num", "attribute_id", "value_num"),
+    )
+
+
+class OilGasFieldResource(Audited, Base):
+    __tablename__ = "oil_gas_field_resources"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    merged_into_id: Mapped[int | None] = mapped_column(
+        ForeignKey("oil_gas_field_resources.id"), index=True
     )
 
 
@@ -141,80 +116,43 @@ oil_gas_field_source_memberships = Table(
     "oil_gas_field_source_memberships",
     Base.metadata,
     Column("resource_id", ForeignKey("oil_gas_field_resources.id"), primary_key=True),
-    Column("source_id", ForeignKey("oil_gas_field_sources.id"), primary_key=True),
-    Index("ix_source_membership_source_id", "source_id"),
+    Column(
+        "source_id",
+        ForeignKey("oil_gas_field_sources.id"),
+        primary_key=True,
+        index=True,
+    ),
 )
 
 
-class OilGasFieldResourceAttributePriority(Base):
-    __tablename__ = "oil_gas_field_resource_attr_priorities"
+class OilGasFieldPriority(Base):
+    __tablename__ = "oil_gas_field_priorities"
 
-    resource_id: Mapped[UUID] = mapped_column(Uuid)
-    source_id: Mapped[UUID] = mapped_column(Uuid)
-    attribute_id: Mapped[int] = mapped_column(Integer)
-    priority: Mapped[int] = mapped_column(Integer, nullable=False)
+    resource_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    attribute: Mapped[OGFieldName] = mapped_column(String, primary_key=True)
+    source_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    priority: Mapped[int]
 
     __table_args__ = (
-        PrimaryKeyConstraint(
-            "source_id",
-            "attribute_id",
-            "resource_id",
-            name="pk_resource_attr_priority",
-        ),
-        UniqueConstraint(
-            "resource_id", "attribute_id", "priority", name="uq_resource_attr_priority"
-        ),
-        ForeignKeyConstraint(
-            ["source_id", "attribute_id"],
-            [
-                "oil_gas_field_source_values.source_id",
-                "oil_gas_field_source_values.attribute_id",
-            ],
-            name="fk_priority_source_value",
-        ),
+        UniqueConstraint("resource_id", "attribute", "priority"),
         ForeignKeyConstraint(
             ["resource_id", "source_id"],
             [
                 "oil_gas_field_source_memberships.resource_id",
                 "oil_gas_field_source_memberships.source_id",
             ],
-            name="fk_priority_membership",
         ),
-    )
-
-
-class OilGasFieldResource(Base):
-    __tablename__ = "oil_gas_field_resources"
-
-    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
-
-    sources: Mapped[list[OilGasFieldSource]] = relationship(
-        secondary=oil_gas_field_source_memberships, lazy="selectin"
-    )
-    prioritized_values: Mapped[list[OilGasFieldSourceValue]] = relationship(
-        secondary=OilGasFieldResourceAttributePriority.__table__,
-        primaryjoin=id == foreign(OilGasFieldResourceAttributePriority.resource_id),
-        secondaryjoin=and_(
-            OilGasFieldSourceValue.source_id
-            == foreign(OilGasFieldResourceAttributePriority.source_id),
-            OilGasFieldSourceValue.attribute_id
-            == foreign(OilGasFieldResourceAttributePriority.attribute_id),
-        ),
-        order_by=OilGasFieldResourceAttributePriority.priority,
-        viewonly=True,
-        lazy="selectin",
     )
 
 
 class OilGasFieldResourceState(Base):
-
     __tablename__ = "oil_gas_field_resource_state"
 
-    visibility_set_id: Mapped[int] = mapped_column(
-        ForeignKey("visibility_sets.id", ondelete="CASCADE")
+    resource_id: Mapped[int] = mapped_column(
+        ForeignKey("oil_gas_field_resources.id", ondelete="CASCADE"), primary_key=True
     )
-    resource_id: Mapped[UUID] = mapped_column(
-        ForeignKey("oil_gas_field_resources.id", ondelete="CASCADE")
+    visibility_set_id: Mapped[int] = mapped_column(
+        ForeignKey("visibility_sets.id", ondelete="CASCADE"), primary_key=True
     )
 
     name: Mapped[str | None]
@@ -228,38 +166,33 @@ class OilGasFieldResourceState(Base):
     production_conventionality: Mapped[str | None]
     primary_hydrocarbon_group: Mapped[str | None]
     field_status: Mapped[str | None]
-    latitude: Mapped[float | None] = mapped_column(PORTABLE_FLOAT)
-    longitude: Mapped[float | None] = mapped_column(PORTABLE_FLOAT)
+    latitude: Mapped[float | None]
+    longitude: Mapped[float | None]
     discovery_year: Mapped[int | None]
     production_start_year: Mapped[int | None]
     fid_year: Mapped[int | None]
-    owners: Mapped[Any | None] = mapped_column(PORTABLE_JSON_NULL)
-    operators: Mapped[Any | None] = mapped_column(PORTABLE_JSON_NULL)
+    owners: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+    operators: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
 
-    provenance: Mapped[dict[str, Any]] = mapped_column(PORTABLE_JSON, nullable=False)
+    provenance: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
     __table_args__ = (
-        PrimaryKeyConstraint(
-            "visibility_set_id", "resource_id", name="pk_resource_state"
-        ),
-        Index("ix_resource_state_resource", "resource_id"),
-        Index("ix_resource_state_name", "visibility_set_id", "name", "resource_id"),
-        Index("ix_resource_state_country", "visibility_set_id", "country"),
-        Index("ix_resource_state_province", "visibility_set_id", "state_province"),
-        Index("ix_resource_state_region", "visibility_set_id", "region"),
-        Index("ix_resource_state_basin", "visibility_set_id", "basin"),
-        Index("ix_resource_state_status", "visibility_set_id", "field_status"),
-        Index(
-            "ix_resource_state_hydrocarbon",
-            "visibility_set_id",
-            "primary_hydrocarbon_group",
-        ),
+        Index(None, "visibility_set_id", "name", "resource_id"),
+        *(Index(None, "visibility_set_id", field) for field in FILTER_OPTION_FIELDS),
     )
 
 
-for _statement in state_sync_statements(
-    cast(Table, OilGasFieldResourceState.__table__)
-):
-    event.listen(
-        Base.metadata, "after_create", DDL(_statement).execute_if(dialect="postgresql")
+class MergeCandidate(Audited, Base):
+    __tablename__ = "merge_candidates"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    resource_ids: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), unique=True)
+    status: Mapped[MergeCandidateStatus] = mapped_column(
+        String, default=MergeCandidateStatus.PENDING
     )
+    review_notes: Mapped[str | None]
+    merged_resource_id: Mapped[int | None] = mapped_column(
+        ForeignKey("oil_gas_field_resources.id")
+    )
+    reviewed_at: Mapped[datetime | None]
+    reviewed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
