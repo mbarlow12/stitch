@@ -1,4 +1,3 @@
-"""v2 schema and queries, using resources R1 and R5 of the resolved-query fixture."""
 
 from collections.abc import Iterator
 from uuid import UUID
@@ -30,7 +29,6 @@ from stitch.api.v2.persistence.tables import (
 )
 
 PUBLIC, WM, CCR = 1, 2, 3
-# User id -> visibilities. User 5 has been granted nothing.
 USERS = {
     1: [PUBLIC],
     2: [PUBLIC, WM],
@@ -38,7 +36,6 @@ USERS = {
     4: [PUBLIC, WM, CCR],
     5: [],
 }
-# Visibility set -> members, and the name each set sees for resources 1 and 5.
 SETS = {
     1: ("public", [PUBLIC]),
     2: ("public + wm", [PUBLIC, WM]),
@@ -69,7 +66,6 @@ SOURCES = {
     11: (WM, {"name": "India", "status": "producing"}),
     12: (CCR, {"status": "idle", "discovery_year": 1980}),
 }
-# Resource -> attribute -> (priority, source).
 PRIORITIES = {
     1: {
         "name": [(1, 3), (2, 2), (3, 1)],
@@ -264,7 +260,6 @@ def test_visible_state_has_one_row_per_resource(session):
         }
         for user_id in USERS
     }
-    # Users 1-4 hold sets 1-4. User 5 holds nothing.
     assert names == {**STATE_NAMES, 5: {}}
 
 
@@ -272,7 +267,6 @@ def test_visible_state_can_be_filtered_and_sorted(session):
     state = OilGasFieldResourceState
     by_name = select_visible_state(2).order_by(state.name.desc())
     assert [r.name for r in session.scalars(by_name)] == ["India", "Bravo"]
-    # Alpha exists in the table, but only for users who hold public alone.
     assert not session.scalars(
         select_visible_state(2).where(state.name == "Alpha")
     ).all()

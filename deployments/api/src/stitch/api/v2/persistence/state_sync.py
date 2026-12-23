@@ -1,14 +1,3 @@
-"""PostgreSQL functions and triggers that keep the resource state table current.
-
-Each trigger works out which resources a statement affected and recomputes only
-their rows. A full rebuild happens only through the fill function.
-
-Overlapping transactions must not leave stale rows behind, because a stale row
-can show a value to users who may no longer see it. So a change locks the sources
-involved before it looks up the affected resources, and locks those resources
-before it recomputes them. The later transaction waits, then reads what the
-earlier one committed.
-"""
 
 from sqlalchemy import Table
 
@@ -20,8 +9,6 @@ def state_sync_statements(state: Table) -> list[str]:
     current = ", ".join(f"state.{name}" for name in values)
     incoming = ", ".join(f"excluded.{name}" for name in values)
 
-    # Attribute names match the state table's column names, so the winning values
-    # can be collected by name and turned into a row of that table.
     def upsert(condition: str) -> str:
         return f"""
     INSERT INTO oil_gas_field_resource_state AS state ({columns})
@@ -76,8 +63,6 @@ BEGIN
 {upsert("resource.id = ANY(resource_ids)")}
 END $$"""
 
-    # The table lock makes other writers wait, so none can add a row that is
-    # based on the old definition of a visibility set.
     fill = f"""
 CREATE OR REPLACE FUNCTION fill_oil_gas_field_resource_state(
     set_ids integer[] DEFAULT NULL
@@ -122,8 +107,6 @@ BEGIN
     PERFORM refresh_oil_gas_field_resource_state(affected);
     RETURN NULL;
 END $$""",
-    # Inserted and deleted values need no trigger: a value counts only while a
-    # priority refers to it, and the foreign key orders those changes.
     """
 CREATE OR REPLACE FUNCTION sync_state_from_source_values()
 RETURNS trigger LANGUAGE plpgsql AS $$

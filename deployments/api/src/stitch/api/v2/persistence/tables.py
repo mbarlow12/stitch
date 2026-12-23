@@ -1,4 +1,3 @@
-"""Table declarations for the v2 schema. Queries live in `queries.py`."""
 
 from __future__ import annotations
 
@@ -58,7 +57,6 @@ user_visibilities = Table(
 
 
 class VisibilitySet(Base):
-    """A combination of visibilities a user can hold, such as public + wm."""
 
     __tablename__ = "visibility_sets"
     __table_args__ = (UniqueConstraint("name", name="uq_visibility_sets_name"),)
@@ -104,7 +102,6 @@ class OilGasFieldSource(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     origin: Mapped[OGSISrcKey] = mapped_column(String(10), nullable=False)
-    # No default: a source must never become visible by omission.
     visibility_id: Mapped[int] = mapped_column(
         ForeignKey("visibilities.id"), nullable=False
     )
@@ -158,8 +155,6 @@ class OilGasFieldResourceAttributePriority(Base):
     priority: Mapped[int] = mapped_column(Integer, nullable=False)
 
     __table_args__ = (
-        # The source value leads so filters can go from a matching value to its
-        # resources; the unique constraint below covers lookups by resource.
         PrimaryKeyConstraint(
             "source_id",
             "attribute_id",
@@ -177,8 +172,6 @@ class OilGasFieldResourceAttributePriority(Base):
             ],
             name="fk_priority_source_value",
         ),
-        # Only a resource's own sources can be prioritized. This also guarantees
-        # that the resource exists.
         ForeignKeyConstraint(
             ["resource_id", "source_id"],
             [
@@ -214,14 +207,6 @@ class OilGasFieldResource(Base):
 
 
 class OilGasFieldResourceState(Base):
-    """What a resource looks like to users holding a given visibility set.
-
-    There is one row per resource and visibility set. A user holds exactly one
-    set, so filtering by it leaves one plain row per resource to query.
-
-    Triggers maintain the rows on PostgreSQL (see `state_sync.py`). Never write to
-    this table directly.
-    """
 
     __tablename__ = "oil_gas_field_resource_state"
 
@@ -251,10 +236,8 @@ class OilGasFieldResourceState(Base):
     owners: Mapped[Any | None] = mapped_column(PORTABLE_JSON_NULL)
     operators: Mapped[Any | None] = mapped_column(PORTABLE_JSON_NULL)
 
-    # Attribute name -> origin of the source that supplied the value.
     provenance: Mapped[dict[str, Any]] = mapped_column(PORTABLE_JSON, nullable=False)
 
-    # Reads always start from one visibility set, so it leads every read index.
     __table_args__ = (
         PrimaryKeyConstraint(
             "visibility_set_id", "resource_id", name="pk_resource_state"

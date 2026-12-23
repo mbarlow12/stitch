@@ -1,4 +1,3 @@
-"""Queries over the v2 schema. Table declarations live in `tables.py`."""
 
 from __future__ import annotations
 
@@ -22,8 +21,6 @@ from .tables import (
 
 _prio = OilGasFieldResourceAttributePriority
 _attribute = OilGasFieldAttributes
-# Aliased so the loader options from `visible_to` are not applied a second time
-# inside these queries, which already check visibility themselves.
 _value = aliased(OilGasFieldSourceValue)
 _source = aliased(OilGasFieldSource)
 
@@ -39,7 +36,6 @@ def visible_source_ids(user_id: int) -> Select[UUID]:
 
 
 def visible_to(user_id: int) -> tuple[LoaderCriteriaOption, LoaderCriteriaOption]:
-    """Loader options that hide sources, and their values, the user cannot see."""
     return (
         with_loader_criteria(
             OilGasFieldSource,
@@ -55,12 +51,6 @@ def visible_to(user_id: int) -> tuple[LoaderCriteriaOption, LoaderCriteriaOption
 def _select_resolved(
     user_id: int,
 ) -> Select[UUID, UUID, str, str | None, float | None, Any | None]:
-    """Select the top visible value for each resource and attribute.
-
-    A value is on top when the user can see its source, and can see no other
-    source that ranks above it. Phrasing this as NOT EXISTS, rather than ranking
-    every row, lets the database start from a filter's matching values.
-    """
     better = aliased(OilGasFieldResourceAttributePriority)
     has_better = exists().where(
         better.resource_id == _prio.resource_id,
@@ -91,12 +81,10 @@ def _select_resolved(
 
 
 def resolved_values(user_id: int) -> CTE:
-    """The highest-priority value the user can see, per resource and attribute."""
     return _select_resolved(user_id).cte("resolved_values")
 
 
 def _visibility_set_id(user_id: int) -> ScalarSelect[int]:
-    """The set whose members are exactly the visibilities the user holds."""
     members, held = visibility_set_members.c, user_visibilities.c
     held_count = select(func.count()).where(held.user_id == user_id).scalar_subquery()
     return (
@@ -115,25 +103,18 @@ def _visibility_set_id(user_id: int) -> ScalarSelect[int]:
 
 
 def select_visible_state(user_id: int) -> Select[OilGasFieldResourceState]:
-    """One row per resource, as the user sees it. Filter and sort it as usual."""
     return select(OilGasFieldResourceState).where(
         OilGasFieldResourceState.visibility_set_id == _visibility_set_id(user_id)
     )
 
 
 def fill_state() -> Select[Any]:
-    """Rebuild every state row from the base tables. PostgreSQL only.
-
-    Triggers keep the rows current, so this is needed only after loading data
-    with the triggers disabled.
-    """
     return select(func.fill_oil_gas_field_resource_state())
 
 
 def select_resources_matching(
     user_id: int, filters: Mapping[str, str | float]
 ) -> Select[OilGasFieldResource]:
-    """Resources whose resolved values equal every filter."""
     stmt = select(OilGasFieldResource).options(*visible_to(user_id))
     for name, value in filters.items():
         column = _value.value_text if isinstance(value, str) else _value.value_num
