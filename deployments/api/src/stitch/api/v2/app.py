@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 from starlette.status import (
     HTTP_400_BAD_REQUEST,
+    HTTP_403_FORBIDDEN,
     HTTP_404_NOT_FOUND,
     HTTP_503_SERVICE_UNAVAILABLE,
 )
@@ -12,6 +13,7 @@ from stitch.api.errors import (
     ResourceNotFoundError,
     SourceIntegrityError,
     SourceNotFoundError,
+    UnsupportedAccessError,
 )
 
 from stitch.api.routers.draft import (
@@ -27,6 +29,7 @@ _ERROR_STATUS: dict[type[Exception], int] = {
     SourceIntegrityError: HTTP_400_BAD_REQUEST,
     ResourceNotFoundError: HTTP_404_NOT_FOUND,
     SourceNotFoundError: HTTP_404_NOT_FOUND,
+    UnsupportedAccessError: HTTP_403_FORBIDDEN,
 }
 
 

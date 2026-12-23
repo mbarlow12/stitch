@@ -13,6 +13,12 @@ from stitch.api.v2.ogsi.visibility import Visibility
 from stitch.api.v2.typings import AuthenticatedUser
 from stitch.ogsi.model import OGFieldName, OGFieldSource
 
+from .repositories import (
+    OilGasFieldPersistence_,
+    SQLAlchemyMergeRepository_,
+    SQLAlchemyResourceRepository_,
+    SQLAlchemySourceRepository_,
+)
 from .sqlalchemy import (
     SQLAlchemyMergeRepository,
     SQLAlchemyResourceRepository,
@@ -104,3 +110,16 @@ async def get_persistence(
 
 
 PersistenceDep = Annotated[OilGasFieldPersistence, Depends(get_persistence)]
+
+
+async def get_persistence_(
+    uow: UnitOfWorkDep,
+) -> PersistenceLayer[
+    SQLAlchemyResourceRepository_,
+    SQLAlchemySourceRepository_,
+    SQLAlchemyMergeRepository_,
+    OGFieldSource,
+    OGFieldName,
+    frozenset[Visibility],
+]:
+    return OilGasFieldPersistence_(uow.session)

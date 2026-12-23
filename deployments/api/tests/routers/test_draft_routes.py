@@ -1,10 +1,16 @@
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection, Iterator
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from stitch.api.db.config import get_session_factory
 from stitch.api.db.model import UserModel
@@ -12,7 +18,11 @@ from stitch.api.v2.app import create_v2_app
 from stitch.api.v2.auth import StaticAuthProvider, get_auth_provider
 from stitch.api.v2.entities import Merge
 from stitch.api.v2.permissions import ALL_PERMISSIONS, SOURCE_WRITE
+from stitch.api.v2.persistence import get_persistence, get_persistence_
 from stitch.api.v2.typings import TokenClaims
+from stitch.ogsi.model import SOURCE_PRIORITY
+from tests.db.read_model.postgres import requires_postgres
+from tests.db.v2_dataset import CCR, PUBLIC, WM, seed_access, v2_schema
 
 pytestmark = pytest.mark.anyio
 
@@ -30,9 +40,35 @@ async def current_tables(
 
 
 @pytest.fixture
-def draft_app(current_tables: SessionFactory) -> FastAPI:
+def v2_tables() -> Iterator[SessionFactory]:
+    visibilities = {"wm": WM, "ccr": CCR}
+    datasets = [
+        {
+            "id": rank,
+            "key": key,
+            "visibility_id": visibilities.get(key, PUBLIC),
+            "default_priority": rank,
+        }
+        for rank, key in enumerate(SOURCE_PRIORITY, start=1)
+    ]
+    with v2_schema() as engine:
+        with Session(engine) as session, session.begin():
+            seed_access(session, datasets)
+        yield async_sessionmaker(
+            create_async_engine(engine.url, poolclass=NullPool), expire_on_commit=False
+        )
+
+
+@pytest.fixture(params=["current", pytest.param("v2", marks=requires_postgres)])
+def draft_app(
+    request: pytest.FixtureRequest, current_tables: SessionFactory
+) -> FastAPI:
     app = create_v2_app()
-    app.dependency_overrides[get_session_factory] = lambda: current_tables
+    session_factory = current_tables
+    if request.param == "v2":
+        session_factory = request.getfixturevalue("v2_tables")
+        app.dependency_overrides[get_persistence] = get_persistence_
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
     return app
 
 
