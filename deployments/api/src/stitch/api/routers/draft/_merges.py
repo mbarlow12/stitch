@@ -8,6 +8,7 @@ from stitch.api.v2.entities import (
     MergeDeny,
     MergeDetail,
     MergeList,
+    MergeQueryParams,
     MergeSuggestions,
 )
 from stitch.api.v2.ogsi.visibility import visible_values
@@ -32,12 +33,14 @@ router = APIRouter(tags=["merges"])
 async def create_merge(
     request: MergeCreate, user: Proposer, persistence: PersistenceDep
 ) -> Merge:
-    return await persistence.merges.create(user, request)
+    visibility = visible_values(user.claims)
+    merge_id = await persistence.merges.create(user, request, visibility)
+    return await persistence.merges.get(merge_id, visibility)
 
 
 @router.get("/")
 async def query_merges(claims: Reader, persistence: PersistenceDep) -> MergeList:
-    return await persistence.merges.list(visible_values(claims))
+    return await persistence.merges.query(MergeQueryParams(), visible_values(claims))
 
 
 @router.get("/suggest")
@@ -45,7 +48,8 @@ async def get_merge_suggestions(
     claims: Annotated[TokenClaims, Depends(require_auth(MERGE_CANDIDATE_CREATE))],
     persistence: PersistenceDep,
 ) -> MergeSuggestions:
-    return await persistence.merges.suggest(visible_values(claims))
+    groups = await persistence.suggest_merges(visible_values(claims))
+    return MergeSuggestions(match_groups=groups)
 
 
 @router.get("/{id}", responses={404: error_response("Merge candidate not found.")})
@@ -67,7 +71,9 @@ async def get_merge_by_id(
 async def replace_merge(
     id: int, request: MergeCreate, user: Reviewer, persistence: PersistenceDep
 ) -> Merge:
-    return await persistence.merges.replace(id, user, request)
+    visibility = visible_values(user.claims)
+    await persistence.merges.update(id, user, request, visibility)
+    return await persistence.merges.get(id, visibility)
 
 
 @router.patch(
@@ -80,4 +86,6 @@ async def replace_merge(
 async def update_merge(
     id: int, request: MergeDeny, user: Reviewer, persistence: PersistenceDep
 ) -> Merge:
-    return await persistence.merges.deny(id, user, request)
+    visibility = visible_values(user.claims)
+    await persistence.merges.update(id, user, request, visibility)
+    return await persistence.merges.get(id, visibility)

@@ -12,6 +12,7 @@ from stitch.api.v2.entities import (
     MergeApproval,
     MergeCreate,
     MergeList,
+    MergeQueryParams,
     RelatedMergeCreate,
     ResourceDetail,
     ResourcePaginatedResponse,
@@ -58,10 +59,13 @@ async def create_resource(
     visibility = visible_values(user.claims)
     if isinstance(request, MergeApproval):
         check_permissions(user.claims.permissions, [MERGE_CANDIDATE_REVIEW])
-        resource_id = await persistence.merges.approve(user, request)
-        return await persistence.resources.get(resource_id, visibility)
-    check_permissions(user.claims.permissions, [RESOURCE_WRITE])
-    return await persistence.resources.create(user, request, visibility)
+        resource_id = await persistence.approve_merge(
+            user, request.constituents, request.review_notes
+        )
+    else:
+        check_permissions(user.claims.permissions, [RESOURCE_WRITE])
+        resource_id = await persistence.resources.create(user, request, visibility)
+    return await persistence.resources.get(resource_id, visibility)
 
 
 @router.get("/")
@@ -106,10 +110,12 @@ async def update_resource(
     visibility = visible_values(user.claims)
     if isinstance(request, FieldPriority):
         check_permissions(user.claims.permissions, SOURCE_READ_PERMISSIONS)
-        await persistence.resources.set_field_priority(id, user, request, visibility)
+        await persistence.set_source_priority(
+            id, user, request.field, request.ordered_source_pks, visibility
+        )
     else:
         check_permissions(user.claims.permissions, [SOURCE_WRITE])
-        await persistence.resources.add_sources(id, user, request, visibility)
+        await persistence.add_sources(id, user, request.source_data, visibility)
     return await persistence.resources.get(id, visibility)
 
 
@@ -117,7 +123,8 @@ async def update_resource(
 async def get_resource_merges(
     id: int, claims: Reader, persistence: PersistenceDep
 ) -> MergeList:
-    return await persistence.merges.list(visible_values(claims), id)
+    params = MergeQueryParams(resource_id=id)
+    return await persistence.merges.query(params, visible_values(claims))
 
 
 @router.post(
@@ -131,7 +138,9 @@ async def create_resource_merge(
     id: int, request: RelatedMergeCreate, user: Proposer, persistence: PersistenceDep
 ) -> Merge:
     group = MergeCreate(resource_ids=[id, *request.resource_ids])
-    return await persistence.merges.create(user, group)
+    visibility = visible_values(user.claims)
+    merge_id = await persistence.merges.create(user, group, visibility)
+    return await persistence.merges.get(merge_id, visibility)
 
 
 @router.get(
@@ -184,7 +193,8 @@ async def get_attribute_suggestions(
 async def get_resource_sources(
     id: int, claims: ResourceReader, persistence: PersistenceDep
 ) -> ResourceSources:
-    return await persistence.resources.get_sources(id, visible_values(claims))
+    resource = await persistence.resources.get(id, visible_values(claims))
+    return ResourceSources(source_data=resource.source_data)
 
 
 @router.post(
@@ -203,5 +213,6 @@ async def attach_sources(
     persistence: PersistenceDep,
 ) -> ResourceSources:
     visibility = visible_values(user.claims)
-    await persistence.resources.add_sources(id, user, request, visibility)
-    return await persistence.resources.get_sources(id, visibility)
+    await persistence.add_sources(id, user, request.source_data, visibility)
+    resource = await persistence.resources.get(id, visibility)
+    return ResourceSources(source_data=resource.source_data)

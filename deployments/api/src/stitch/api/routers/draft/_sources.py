@@ -8,7 +8,11 @@ from stitch.api.v2.ogsi.visibility import visible_values
 from stitch.api.v2.permissions import SOURCE_READ_ANY, SOURCE_WRITE
 from stitch.api.v2.persistence import PersistenceDep
 from stitch.api.v2.typings import AuthenticatedUser, TokenClaims
-from stitch.ogsi.model import OGFieldSource, OGFieldSourceView
+from stitch.ogsi.model import (
+    OG_FIELD_SOURCE_VIEW_ADAPTER,
+    OGFieldSource,
+    OGFieldSourceView,
+)
 
 from ._util import error_response
 
@@ -23,7 +27,11 @@ async def create_source(
     persistence: PersistenceDep,
     user: Annotated[AuthenticatedUser, Depends(require_user(SOURCE_WRITE))],
 ) -> OGFieldSourceView:
-    return await persistence.sources.create(user, source)
+    # Writers can see the source they just created, even without read permission.
+    visibility = visible_values(user.claims) | {source.source}
+    id = await persistence.sources.create(user, source, visibility)
+    created = await persistence.sources.get(id, visibility)
+    return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(created)
 
 
 @router.get("/")
@@ -45,6 +53,7 @@ async def get_source_by_id(
     claims: SourceReader,
     include_source_record: bool = False,
 ) -> OGFieldSourceView | OGFieldSource:
-    return await persistence.sources.get(
-        id, visible_values(claims), include_source_record=include_source_record
-    )
+    source = await persistence.sources.get(id, visible_values(claims))
+    if include_source_record:
+        return source
+    return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(source)

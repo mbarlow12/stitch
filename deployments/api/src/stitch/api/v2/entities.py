@@ -71,6 +71,10 @@ class MergeListItem(Merge):
     name: str | None = None
 
 
+class MergeQueryParams(BaseModel):
+    resource_id: int | None = None
+
+
 class MergeDetail(MergeListItem):
     compare: list[FieldComparisonView]
 

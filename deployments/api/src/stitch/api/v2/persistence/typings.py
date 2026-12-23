@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Never, Protocol
 
 from stitch.api import entities as live
 from stitch.api import llm
@@ -10,17 +10,13 @@ from stitch.api.entities import (
     User,
 )
 from stitch.api.v2.entities import (
-    FieldPriority,
-    Merge,
-    MergeApproval,
     MergeCreate,
     MergeDeny,
     MergeDetail,
     MergeList,
-    MergeSuggestions,
+    MergeQueryParams,
     ResourceDetail,
     ResourcePaginatedResponse,
-    ResourceSources,
     SourceAdditions,
     SourcePaginatedResponse,
 )
@@ -37,7 +33,75 @@ from stitch.ogsi.model import (
 )
 
 
-class ResourceRepository(Protocol):
+class Repository[TCreate, TUpdate, TQuery, TDetail, TPage, TVisibility](Protocol):
+    async def get(self, id: int, visibility: TVisibility) -> TDetail: ...
+    async def query(self, params: TQuery, visibility: TVisibility) -> TPage: ...
+    async def create(
+        self, user: AuthenticatedUser, request: TCreate, visibility: TVisibility
+    ) -> int: ...
+    async def update(
+        self,
+        id: int,
+        user: AuthenticatedUser,
+        request: TUpdate,
+        visibility: TVisibility,
+    ) -> None: ...
+
+
+type AnyRepository = Repository[Any, Any, Any, Any, Any, Any]
+
+
+class PersistenceLayer[
+    TResources: AnyRepository,
+    TSources: AnyRepository,
+    TMerges: AnyRepository,
+    TSource,
+    TAttribute: str,
+    TVisibility,
+](Protocol):
+    @property
+    def resources(self) -> TResources: ...
+    @property
+    def sources(self) -> TSources: ...
+    @property
+    def merges(self) -> TMerges: ...
+
+    async def add_sources(
+        self,
+        resource_id: int,
+        user: AuthenticatedUser,
+        sources: Sequence[int | TSource],
+        visibility: TVisibility,
+    ) -> None: ...
+    async def set_source_priority(
+        self,
+        resource_id: int,
+        user: AuthenticatedUser,
+        attribute: TAttribute,
+        source_ids: Sequence[int],
+        visibility: TVisibility,
+    ) -> None: ...
+    async def suggest_merges(self, visibility: TVisibility) -> list[list[int]]: ...
+    async def approve_merge(
+        self,
+        user: AuthenticatedUser,
+        resource_ids: Sequence[int],
+        review_notes: str | None = None,
+    ) -> int: ...
+    async def release(self) -> None: ...
+
+
+class ResourceRepository(
+    Repository[
+        SourceAdditions,
+        Never,
+        OGFieldResourceQueryParams,
+        ResourceDetail,
+        ResourcePaginatedResponse,
+        frozenset[Visibility],
+    ],
+    Protocol,
+):
     async def create_resource(
         self, user: User, resource: OGFieldResource
     ) -> OGFieldResourceView: ...
@@ -65,38 +129,18 @@ class ResourceRepository(Protocol):
         self, id: int, visibility: frozenset[Visibility]
     ) -> llm.OGFieldSuggestable: ...
 
-    async def get(
-        self, id: int, visibility: frozenset[Visibility]
-    ) -> ResourceDetail: ...
-    async def query(
-        self, params: OGFieldResourceQueryParams, visibility: frozenset[Visibility]
-    ) -> ResourcePaginatedResponse: ...
-    async def create(
-        self,
-        user: AuthenticatedUser,
-        request: SourceAdditions,
-        visibility: frozenset[Visibility],
-    ) -> ResourceDetail: ...
-    async def add_sources(
-        self,
-        id: int,
-        user: AuthenticatedUser,
-        request: SourceAdditions,
-        visibility: frozenset[Visibility],
-    ) -> None: ...
-    async def get_sources(
-        self, id: int, visibility: frozenset[Visibility]
-    ) -> ResourceSources: ...
-    async def set_field_priority(
-        self,
-        id: int,
-        user: AuthenticatedUser,
-        request: FieldPriority,
-        visibility: frozenset[Visibility],
-    ) -> None: ...
 
-
-class SourceRepository(Protocol):
+class SourceRepository(
+    Repository[
+        OGFieldSource,
+        Never,
+        OGFieldQueryParams,
+        OGFieldSource,
+        SourcePaginatedResponse,
+        frozenset[Visibility],
+    ],
+    Protocol,
+):
     async def list_page(
         self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
     ) -> PaginatedResponse[OGFieldSourceView]: ...
@@ -104,22 +148,18 @@ class SourceRepository(Protocol):
         self, id: int, visibility: frozenset[Visibility]
     ) -> OGFieldSource: ...
 
-    async def create(
-        self, user: AuthenticatedUser, source: OGFieldSource
-    ) -> OGFieldSourceView: ...
-    async def query(
-        self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
-    ) -> SourcePaginatedResponse: ...
-    async def get(
-        self,
-        id: int,
-        visibility: frozenset[Visibility],
-        *,
-        include_source_record: bool = False,
-    ) -> OGFieldSourceView | OGFieldSource: ...
 
-
-class MergeRepository(Protocol):
+class MergeRepository(
+    Repository[
+        MergeCreate,
+        MergeCreate | MergeDeny,
+        MergeQueryParams,
+        MergeDetail,
+        MergeList,
+        frozenset[Visibility],
+    ],
+    Protocol,
+):
     async def list_page(
         self,
         params: live.MergeCandidateQueryParams,
@@ -137,17 +177,3 @@ class MergeRepository(Protocol):
     async def review(
         self, id: int, user: User, request: live.MergeReviewRequest
     ) -> live.MergeCandidateView: ...
-
-    async def create(self, user: AuthenticatedUser, request: MergeCreate) -> Merge: ...
-    async def list(
-        self, visibility: frozenset[Visibility], resource_id: int | None = None
-    ) -> MergeList: ...
-    async def suggest(self, visibility: frozenset[Visibility]) -> MergeSuggestions: ...
-    async def get(self, id: int, visibility: frozenset[Visibility]) -> MergeDetail: ...
-    async def replace(
-        self, id: int, user: AuthenticatedUser, request: MergeCreate
-    ) -> Merge: ...
-    async def deny(
-        self, id: int, user: AuthenticatedUser, request: MergeDeny
-    ) -> Merge: ...
-    async def approve(self, user: AuthenticatedUser, request: MergeApproval) -> int: ...

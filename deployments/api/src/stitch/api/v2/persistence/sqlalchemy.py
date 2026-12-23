@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from typing import Never
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from stitch.api import entities as live
@@ -17,18 +18,14 @@ from stitch.api.entities import (
     User,
 )
 from stitch.api.v2.entities import (
-    FieldPriority,
-    Merge,
-    MergeApproval,
     MergeCreate,
     MergeDeny,
     MergeDetail,
     MergeList,
     MergeListItem,
-    MergeSuggestions,
+    MergeQueryParams,
     ResourceDetail,
     ResourcePaginatedResponse,
-    ResourceSources,
     SourceAdditions,
     SourcePaginatedResponse,
 )
@@ -146,46 +143,19 @@ class SQLAlchemyResourceRepository:
         user: AuthenticatedUser,
         request: SourceAdditions,
         visibility: frozenset[Visibility],
-    ) -> ResourceDetail:
-        id = await sources.add_sources(
+    ) -> int:
+        return await sources.add_sources(
             self._session, user, request.source_data, visibility
         )
-        return await self.get(id, visibility)
 
-    async def add_sources(
+    async def update(
         self,
         id: int,
         user: AuthenticatedUser,
-        request: SourceAdditions,
+        request: Never,
         visibility: frozenset[Visibility],
     ) -> None:
-        await sources.add_sources(
-            self._session, user, request.source_data, visibility, id
-        )
-
-    async def get_sources(
-        self, id: int, visibility: frozenset[Visibility]
-    ) -> ResourceSources:
-        resource = await resources.get_resolved(self._session, id, visibility)
-        return ResourceSources(
-            source_data=resource_to_detail_view(resource).source_data
-        )
-
-    async def set_field_priority(
-        self,
-        id: int,
-        user: AuthenticatedUser,
-        request: FieldPriority,
-        visibility: frozenset[Visibility],
-    ) -> None:
-        await resources.set_field_source_priority(
-            self._session,
-            user,
-            id,
-            request.field,
-            request.ordered_source_pks,
-            visibility,
-        )
+        raise NotImplementedError("Resources have no fields of their own to update.")
 
 
 class SQLAlchemySourceRepository:
@@ -213,10 +183,23 @@ class SQLAlchemySourceRepository:
         )
 
     async def create(
-        self, user: AuthenticatedUser, source: OGFieldSource
-    ) -> OGFieldSourceView:
-        saved = await sources.create_source(self._session, user, source)
-        return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(saved)
+        self,
+        user: AuthenticatedUser,
+        request: OGFieldSource,
+        visibility: frozenset[Visibility],
+    ) -> int:
+        created = await sources.create_source(self._session, user, request)
+        assert created.id is not None
+        return created.id
+
+    async def update(
+        self,
+        id: int,
+        user: AuthenticatedUser,
+        request: Never,
+        visibility: frozenset[Visibility],
+    ) -> None:
+        raise NotImplementedError("Sources cannot be changed after creation.")
 
     async def query(
         self, params: OGFieldQueryParams, visibility: frozenset[Visibility]
@@ -234,17 +217,8 @@ class SQLAlchemySourceRepository:
             filter_options=OGFieldFilterOptionsResponse.model_validate(options),
         )
 
-    async def get(
-        self,
-        id: int,
-        visibility: frozenset[Visibility],
-        *,
-        include_source_record: bool = False,
-    ) -> OGFieldSourceView | OGFieldSource:
-        source = await sources.get_source(self._session, id, visibility)
-        if include_source_record:
-            return source
-        return OG_FIELD_SOURCE_VIEW_ADAPTER.validate_python(source)
+    async def get(self, id: int, visibility: frozenset[Visibility]) -> OGFieldSource:
+        return await sources.get_source(self._session, id, visibility)
 
 
 class SQLAlchemyMergeRepository:
@@ -313,15 +287,20 @@ class SQLAlchemyMergeRepository:
             request=live.MergeCandidateReviewRequest(review_notes=request.review_notes),
         )
 
-    async def create(self, user: AuthenticatedUser, request: MergeCreate) -> Merge:
+    async def create(
+        self,
+        user: AuthenticatedUser,
+        request: MergeCreate,
+        visibility: frozenset[Visibility],
+    ) -> int:
         created = await merges.create_merge_candidate(self._session, user, request)
-        return Merge.model_validate(created, from_attributes=True)
+        return created.id
 
-    async def list(
-        self, visibility: frozenset[Visibility], resource_id: int | None = None
+    async def query(
+        self, params: MergeQueryParams, visibility: frozenset[Visibility]
     ) -> MergeList:
         candidates = await merges.all_merge_candidates(
-            self._session, visibility, resource_id
+            self._session, visibility, params.resource_id
         )
         counts = dict.fromkeys(MergeCandidateStatus, 0)
         items = []
@@ -330,35 +309,18 @@ class SQLAlchemyMergeRepository:
             items.append(MergeListItem.model_validate(candidate, from_attributes=True))
         return MergeList(items=items, status_counts=counts)
 
-    async def suggest(self, visibility: frozenset[Visibility]) -> MergeSuggestions:
-        groups = await link_actions.match(self._session, visibility)
-        existing = await merges.existing_candidate_resource_sets(self._session)
-        return MergeSuggestions(
-            match_groups=[
-                list(group) for group in groups if frozenset(group) not in existing
-            ]
-        )
-
     async def get(self, id: int, visibility: frozenset[Visibility]) -> MergeDetail:
         detail = await merges.get_merge_candidate(self._session, id, visibility)
         return MergeDetail.model_validate(detail, from_attributes=True)
 
-    async def replace(
-        self, id: int, user: AuthenticatedUser, request: MergeCreate
-    ) -> Merge:
-        updated = await merges.replace_merge_candidate(self._session, user, id, request)
-        return Merge.model_validate(updated, from_attributes=True)
-
-    async def deny(self, id: int, user: AuthenticatedUser, request: MergeDeny) -> Merge:
-        denied = await merges.deny_merge_candidate(self._session, user, id, request)
-        return Merge.model_validate(denied, from_attributes=True)
-
-    async def approve(self, user: AuthenticatedUser, request: MergeApproval) -> int:
-        candidate_id = await merges.pending_candidate_id(
-            self._session, request.constituents
-        )
-        approved = await merges.approve_merge_candidate(
-            self._session, user, candidate_id, request
-        )
-        assert approved.merged_resource_id is not None
-        return approved.merged_resource_id
+    async def update(
+        self,
+        id: int,
+        user: AuthenticatedUser,
+        request: MergeCreate | MergeDeny,
+        visibility: frozenset[Visibility],
+    ) -> None:
+        if isinstance(request, MergeDeny):
+            await merges.deny_merge_candidate(self._session, user, id, request)
+        else:
+            await merges.replace_merge_candidate(self._session, user, id, request)
