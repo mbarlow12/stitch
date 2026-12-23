@@ -6,7 +6,7 @@ from starlette.status import (
     HTTP_404_NOT_FOUND,
     HTTP_503_SERVICE_UNAVAILABLE,
 )
-from stitch.api.db.errors import (
+from stitch.api.errors import (
     InvalidActionError,
     ResourceIntegrityError,
     ResourceNotFoundError,

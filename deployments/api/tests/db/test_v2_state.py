@@ -1,10 +1,8 @@
-from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, delete, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from stitch.api.db.errors import (
     InvalidActionError,
@@ -41,13 +39,10 @@ type State = dict[tuple[int, int], tuple[dict[str, Any], dict[str, str]]]
 
 
 @pytest.fixture
-async def session(v2_engine: Engine) -> AsyncIterator[AsyncSession]:
-    engine = create_async_engine(v2_engine.url, poolclass=NullPool)
-    async with AsyncSession(engine) as session:
-        session.add(User(id=USER, sub="user-2", visibility_set_id=1))
-        await rebuild_state(session)
-        yield session
-    await engine.dispose()
+async def session(v2_session: AsyncSession) -> AsyncSession:
+    v2_session.add(User(id=USER, sub="user-2", visibility_set_id=1))
+    await v2_session.flush()
+    return v2_session
 
 
 async def read_state(session: AsyncSession) -> State:
@@ -107,15 +102,18 @@ async def test_new_sources_drop_blank_values_and_leave_state_alone(session):
     wm = WoodMacSource(name=None, country="NOR", latitude=0, source_record=record)
     ids = await create_sources(session, USER, [gem, wm])
     source = OilGasFieldSource
+    new = source.id.in_(ids)
     rows = await session.execute(
         select(source.id, source.attributes, source.created_by_id)
-        .where(source.id.in_(ids))
+        .where(new)
         .order_by(source.id)
     )
     assert [tuple(row) for row in rows] == [
         (ids[0], {"name": "Kilo", "owners": [{"name": "Acme", "stake": None}]}, USER),
         (ids[1], {"country": "NOR", "latitude": 0}, USER),
     ]
+    records = await session.scalars(select(source.source_record).where(new))
+    assert records.all() == [record.model_dump(mode="json")] * 2
     assert await read_state(session) == before
 
 

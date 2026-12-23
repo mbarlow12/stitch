@@ -1,34 +1,28 @@
-import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
-from sqlalchemy import Engine, create_engine, make_url, text
+from sqlalchemy import Engine
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
-from stitch.api.v2.persistence.tables import Base
+from stitch.api.v2.persistence.state import rebuild_state
 
-from .read_model.postgres import POSTGRES_URL
-from .v2_dataset import seed
+from .v2_dataset import seed, v2_schema
 
 
 @pytest.fixture(scope="module")
 def v2_engine() -> Iterator[Engine]:
-    assert POSTGRES_URL is not None, "mark the test with requires_postgres"
-    schema = f"v2_test_{uuid.uuid4().hex[:8]}"
-    admin = create_engine(POSTGRES_URL)
-    with admin.begin() as conn:
-        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-    url = make_url(POSTGRES_URL)
-    engine = create_engine(
-        url.update_query_dict({"options": f"-csearch_path={schema}"})
-    )
-    try:
-        Base.metadata.create_all(engine)
+    with v2_schema() as engine:
         with Session(engine) as session, session.begin():
             seed(session)
         yield engine
-    finally:
-        engine.dispose()
-        with admin.begin() as conn:
-            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        admin.dispose()
+
+
+@pytest.fixture
+async def v2_session(v2_engine: Engine) -> AsyncIterator[AsyncSession]:
+    engine = create_async_engine(v2_engine.url, poolclass=NullPool)
+    async with AsyncSession(engine) as session:
+        await rebuild_state(session)
+        yield session
+    await engine.dispose()

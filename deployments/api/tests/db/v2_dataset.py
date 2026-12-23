@@ -1,7 +1,13 @@
-from sqlalchemy import func, insert, select
+import uuid
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+from sqlalchemy import Engine, create_engine, func, insert, make_url, select, text
 from sqlalchemy.orm import Session
 
 from stitch.api.v2.persistence.tables import (
+    Base,
     OilGasFieldPriority,
     OilGasFieldResource,
     OilGasFieldResourceState,
@@ -13,6 +19,8 @@ from stitch.api.v2.persistence.tables import (
     oil_gas_field_source_memberships,
     visibility_set_members,
 )
+
+from .read_model.postgres import POSTGRES_URL
 
 PUBLIC, WM, CCR = 1, 2, 3
 VISIBILITIES = {PUBLIC: "public", WM: "wm", CCR: "ccr"}
@@ -69,9 +77,31 @@ RESOLVED = {
 }
 BLANK, MERGED_AWAY = 7, 8
 AUDIT = {"created_by_id": 1, "last_updated_by_id": 1}
+RECORD = {"observed_at": "2026-01-01T00:00:00Z", "producer": "test", "payload": {}}
 
 
-def seed(session: Session) -> None:
+@contextmanager
+def v2_schema() -> Generator[Engine]:
+    assert POSTGRES_URL is not None, "mark the test with requires_postgres"
+    schema = f"v2_test_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(POSTGRES_URL)
+    with admin.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    url = make_url(POSTGRES_URL)
+    engine = create_engine(
+        url.update_query_dict({"options": f"-csearch_path={schema}"})
+    )
+    try:
+        Base.metadata.create_all(engine)
+        yield engine
+    finally:
+        engine.dispose()
+        with admin.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        admin.dispose()
+
+
+def seed_access(session: Session, datasets: Sequence[Mapping[str, Any]]) -> None:
     def add(table, rows):
         session.execute(insert(table), rows)
 
@@ -85,9 +115,16 @@ def seed(session: Session) -> None:
             for visibility in members
         ],
     )
-    add(User, [{"id": 1, "sub": "user-1", "visibility_set_id": 1}])
-    add(
-        OilGasFieldSourceDataset,
+    add(User, [{"id": 1, "sub": "test|user-1", "visibility_set_id": 1}])
+    add(OilGasFieldSourceDataset, datasets)
+
+
+def seed(session: Session) -> None:
+    def add(table, rows):
+        session.execute(insert(table), rows)
+
+    seed_access(
+        session,
         [
             {"id": id_, "key": key, "visibility_id": id_, "default_priority": rank}
             for rank, (id_, key) in enumerate(DATASETS.items(), start=1)
@@ -96,7 +133,13 @@ def seed(session: Session) -> None:
     add(
         OilGasFieldSource,
         [
-            {"id": id_, "dataset_id": dataset, "attributes": attributes, **AUDIT}
+            {
+                "id": id_,
+                "dataset_id": dataset,
+                "attributes": attributes,
+                "source_record": RECORD,
+                **AUDIT,
+            }
             for id_, (dataset, attributes) in SOURCES.items()
         ],
     )

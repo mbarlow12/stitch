@@ -1,10 +1,12 @@
 from collections.abc import Collection, Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy import BigInteger, bindparam, delete, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from stitch.api.db.errors import (
+from stitch.api.entities import MergeCandidateStatus
+from stitch.api.errors import (
     InvalidActionError,
     ResourceIntegrityError,
     ResourceNotFoundError,
@@ -14,6 +16,7 @@ from stitch.ogsi.model.og_field import OilGasFieldBase
 
 from .state import refresh_state
 from .tables import (
+    MergeCandidate,
     OilGasFieldPriority,
     OilGasFieldResource,
     OilGasFieldSource,
@@ -67,6 +70,7 @@ async def create_sources(
                 ).items()
                 if value is not None and value != ""
             },
+            source_record=source.source_record.model_dump(mode="json"),
             created_by_id=user_id,
             last_updated_by_id=user_id,
         )
@@ -144,11 +148,7 @@ async def merge_resources(
     session: AsyncSession, user_id: int, resource_ids: Collection[int]
 ) -> int:
     """Combine resources into a new one, which gets the default priorities."""
-    old_ids = set(resource_ids)
-    if len(old_ids) < 2:
-        raise InvalidActionError("Choose at least two different resources to merge.")
-    await _check_current(session, old_ids)
-
+    old_ids = await _check_group(session, resource_ids)
     merged_id = await _create_resource(session, user_id)
     membership = oil_gas_field_source_memberships.c
     source_ids = await session.scalars(
@@ -165,6 +165,63 @@ async def merge_resources(
         .values(merged_into_id=merged_id, last_updated_by_id=user_id)
     )
     await refresh_state(session, [*old_ids, merged_id])
+    return merged_id
+
+
+async def create_merge_candidate(
+    session: AsyncSession, user_id: int, resource_ids: Collection[int]
+) -> int:
+    ids = await _check_group(session, resource_ids)
+    await _check_not_proposed(session, ids)
+    candidate = MergeCandidate(
+        resource_ids=ids, created_by_id=user_id, last_updated_by_id=user_id
+    )
+    session.add(candidate)
+    await session.flush()
+    return candidate.id
+
+
+async def replace_merge_candidate(
+    session: AsyncSession, user_id: int, id: int, resource_ids: Collection[int]
+) -> None:
+    candidate = await _pending_candidate(session, id)
+    ids = await _check_group(session, resource_ids)
+    if ids != candidate.resource_ids:
+        await _check_not_proposed(session, ids)
+        candidate.resource_ids = ids
+        candidate.last_updated_by_id = user_id
+        await session.flush()
+
+
+async def deny_merge_candidate(
+    session: AsyncSession, user_id: int, id: int, review_notes: str | None
+) -> None:
+    candidate = await _pending_candidate(session, id)
+    _review(candidate, user_id, MergeCandidateStatus.DENIED, review_notes)
+    await session.flush()
+
+
+async def approve_merge_candidate(
+    session: AsyncSession,
+    user_id: int,
+    resource_ids: Collection[int],
+    review_notes: str | None,
+) -> int:
+    """Merge the resources of a pending candidate and return the new resource's id."""
+    old_ids = await _check_group(session, resource_ids)
+    candidate = await session.scalar(
+        select(MergeCandidate).where(
+            MergeCandidate.resource_ids == old_ids,
+            MergeCandidate.status == MergeCandidateStatus.PENDING,
+        )
+    )
+    if candidate is None:
+        raise InvalidActionError(f"No pending merge candidate for resources {old_ids}.")
+    merged_id = await merge_resources(session, user_id, old_ids)
+    _review(candidate, user_id, MergeCandidateStatus.APPROVED, review_notes)
+    candidate.merged_resource_id = merged_id
+    await session.flush()
+    await _update_pending_candidates(session, user_id, old_ids, merged_id)
     return merged_id
 
 
@@ -188,6 +245,80 @@ async def _check_current(session: AsyncSession, resource_ids: Collection[int]) -
     if merged := {old: new for old, new in merged_into.items() if new is not None}:
         moved = ", ".join(f"{old} is now {new}" for old, new in sorted(merged.items()))
         raise ResourceIntegrityError(f"Resources already merged: {moved}.")
+
+
+async def _check_group(
+    session: AsyncSession, resource_ids: Collection[int]
+) -> list[int]:
+    ids = sorted(set(resource_ids))
+    if len(ids) < 2:
+        raise InvalidActionError("Choose at least two different resources to merge.")
+    await _check_current(session, ids)
+    return ids
+
+
+async def _check_not_proposed(session: AsyncSession, resource_ids: list[int]) -> None:
+    status = await session.scalar(
+        select(MergeCandidate.status).where(MergeCandidate.resource_ids == resource_ids)
+    )
+    if status is not None:
+        raise InvalidActionError(
+            f"A merge of resources {resource_ids} already exists. Status: {status}."
+        )
+
+
+async def _pending_candidate(session: AsyncSession, id: int) -> MergeCandidate:
+    candidate = await session.get(MergeCandidate, id)
+    if candidate is None:
+        raise ResourceNotFoundError(f"No merge candidate found for id = {id}.")
+    if candidate.status != MergeCandidateStatus.PENDING:
+        raise InvalidActionError(
+            f"Merge candidate {id} is not pending. Status: {candidate.status}."
+        )
+    return candidate
+
+
+def _review(
+    candidate: MergeCandidate,
+    user_id: int,
+    status: MergeCandidateStatus,
+    review_notes: str | None,
+) -> None:
+    candidate.status = status
+    candidate.review_notes = review_notes
+    candidate.reviewed_at = datetime.now(UTC)
+    candidate.reviewed_by_id = user_id
+    candidate.last_updated_by_id = user_id
+
+
+async def _update_pending_candidates(
+    session: AsyncSession, user_id: int, old_ids: list[int], merged_id: int
+) -> None:
+    """Point other pending candidates at the merged resource.
+
+    Deletes a candidate that has fewer than two resources left, or that now repeats
+    another one.
+    """
+    pending = await session.scalars(
+        select(MergeCandidate)
+        .where(
+            MergeCandidate.status == MergeCandidateStatus.PENDING,
+            MergeCandidate.resource_ids.overlap(old_ids),
+        )
+        .order_by(MergeCandidate.id)
+    )
+    kept: list[list[int]] = []
+    for candidate in pending.all():
+        ids = sorted(
+            {merged_id if id in old_ids else id for id in candidate.resource_ids}
+        )
+        if len(ids) < 2 or ids in kept:
+            await session.delete(candidate)
+        else:
+            candidate.resource_ids = ids
+            candidate.last_updated_by_id = user_id
+            kept.append(ids)
+    await session.flush()
 
 
 async def _mark_updated(session: AsyncSession, user_id: int, resource_id: int) -> None:

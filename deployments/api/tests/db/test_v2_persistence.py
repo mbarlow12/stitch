@@ -32,6 +32,7 @@ from .v2_dataset import (
     FIELDS,
     MERGED_AWAY,
     PUBLIC,
+    RECORD,
     RESOLVED,
     SETS,
     SOURCES,
@@ -118,7 +119,13 @@ def test_priorities_cannot_tie(session):
 
 @pytest.mark.parametrize("blank", [None, ""])
 def test_source_attributes_cannot_be_blank(session, blank):
-    source = {"id": 99, "dataset_id": PUBLIC, "attributes": {"name": blank}, **AUDIT}
+    source = {
+        "id": 99,
+        "dataset_id": PUBLIC,
+        "attributes": {"name": blank},
+        "source_record": RECORD,
+        **AUDIT,
+    }
     with pytest.raises(IntegrityError, match="attributes_not_blank"):
         session.execute(insert(OilGasFieldSource), [source])
 

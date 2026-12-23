@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from sqlalchemy import (
@@ -29,6 +29,7 @@ from .tables import (
     OilGasFieldResourceState,
     OilGasFieldSource,
     OilGasFieldSourceDataset,
+    oil_gas_field_source_memberships,
     visibility_set_members,
 )
 
@@ -43,6 +44,18 @@ _state = OilGasFieldResourceState
 _source = OilGasFieldSource
 _dataset = OilGasFieldSourceDataset
 _priority = OilGasFieldPriority
+
+
+def visibility_set_for(sources: Collection[OGSISrcKey]) -> Select[int]:
+    """Find the visibility set that shows exactly these datasets."""
+    members = visibility_set_members.c
+    return (
+        select(members.visibility_set_id)
+        .join(_dataset, _dataset.visibility_id == members.visibility_id)
+        .group_by(members.visibility_set_id)
+        .having(func.count() == len(sources), func.bool_and(_dataset.key.in_(sources)))
+        .limit(1)
+    )
 
 
 def select_resources(
@@ -100,6 +113,31 @@ def select_candidates(
     )
 
 
+def select_source(
+    id: int, sources: Collection[OGSISrcKey]
+) -> Select[int, OGSISrcKey, dict[OGFieldName, Any], dict[str, Any]]:
+    return (
+        select(
+            _source.id,
+            _dataset.key.label("source"),
+            _source.attributes,
+            _source.source_record,
+        )
+        .join(_dataset, _dataset.id == _source.dataset_id)
+        .where(_source.id == id, _dataset.key.in_(sources))
+    )
+
+
+def readable_source_ids(
+    ids: Collection[int], sources: Collection[OGSISrcKey]
+) -> Select[int]:
+    return (
+        select(_source.id)
+        .join(_dataset, _dataset.id == _source.dataset_id)
+        .where(_source.id.in_(ids), _dataset.key.in_(sources))
+    )
+
+
 def select_sources(
     visibility_set_id: int, params: OGFieldQueryParams
 ) -> Select[int, OGSISrcKey, dict[OGFieldName, Any]]:
@@ -148,6 +186,31 @@ def select_merge_candidates(
     if resource_id is not None:
         stmt = stmt.where(literal(resource_id) == func.any(related_ids))
     return stmt
+
+
+def resources_sharing_a_name(
+    sources: Collection[OGSISrcKey],
+) -> Select[Sequence[int]]:
+    """Group current resources that have a source with the same name and country."""
+    membership, resource = oil_gas_field_source_memberships.c, OilGasFieldResource
+    name = func.lower(func.trim(_source.attributes["name"].astext))
+    country = func.upper(func.trim(_source.attributes["country"].astext))
+    resource_id = membership.resource_id.distinct()
+    return (
+        select(func.array_agg(resource_id))
+        .select_from(_source)
+        .join(_dataset, _dataset.id == _source.dataset_id)
+        .join(oil_gas_field_source_memberships, membership.source_id == _source.id)
+        .join(resource, resource.id == membership.resource_id)
+        .where(
+            resource.merged_into_id.is_(None),
+            _dataset.key.in_(sources),
+            name != "",
+            country != "",
+        )
+        .group_by(name, country)
+        .having(func.count(resource_id) > 1)
+    )
 
 
 def _state_column(field: str) -> SQLColumnExpression[Any]:

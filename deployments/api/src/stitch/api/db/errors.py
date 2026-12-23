@@ -1,16 +1,15 @@
-from stitch.api.errors import StitchAPIError
+from stitch.api.errors import (
+    InvalidActionError,
+    ResourceIntegrityError,
+    ResourceNotFoundError,
+    SourceIntegrityError,
+    SourceNotFoundError,
+)
 
-
-class ResourceNotFoundError(StitchAPIError): ...
-
-
-class ResourceIntegrityError(StitchAPIError): ...
-
-
-class InvalidActionError(StitchAPIError): ...
-
-
-class SourceNotFoundError(StitchAPIError): ...
-
-
-class SourceIntegrityError(StitchAPIError): ...
+__all__ = [
+    "InvalidActionError",
+    "ResourceIntegrityError",
+    "ResourceNotFoundError",
+    "SourceIntegrityError",
+    "SourceNotFoundError",
+]

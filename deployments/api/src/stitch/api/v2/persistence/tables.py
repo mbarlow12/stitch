@@ -94,6 +94,7 @@ class OilGasFieldSource(Audited, Base):
         ForeignKey("oil_gas_field_source_datasets.id")
     )
     attributes: Mapped[dict[OGFieldName, Any]] = mapped_column(JSONB)
+    source_record: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
     __table_args__ = (
         CheckConstraint(
