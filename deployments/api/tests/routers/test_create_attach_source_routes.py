@@ -1,5 +1,3 @@
-"""Route tests for POST /oil-gas-fields/{id}/sources (create + attach)."""
-
 from unittest.mock import AsyncMock, patch
 
 import pytest

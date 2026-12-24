@@ -93,8 +93,6 @@ jobs:
               ;;
           esac
 
-      # psql ships with the GitHub-hosted Ubuntu runner image. Installing it with
-      # apt made this job fail whenever the Ubuntu package mirrors were unreachable.
       - name: Check psql client
         run: psql --version
 
@@ -103,11 +101,8 @@ jobs:
         run: |
           set -euox pipefail
           RAW_NAME="${DB_NAME_RAW}"
-          # Lowercase
           CLEAN=$(echo "$RAW_NAME" | tr '[:upper:]' '[:lower:]')
-          # Replace anything not a-z, 0-9, or underscore with underscore
           CLEAN=$(echo "$CLEAN" | sed -E 's/[^a-z0-9_]/_/g')
-          # Trim to 63 chars (Postgres identifier limit)
           CLEAN=$(echo "$CLEAN" | cut -c1-63)
           echo "db-name=$CLEAN" >> "$GITHUB_OUTPUT"
 
@@ -156,7 +151,6 @@ jobs:
           echo "Target server: $PGHOST"
           echo "Creating DB: $DB_NAME"
 
-          # Check existence first (CREATE DATABASE doesn't support IF NOT EXISTS)
           EXISTS=$(psql -X -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" || true)
 
           if [ "$EXISTS" = "1" ]; then
@@ -179,11 +173,6 @@ jobs:
           STITCH_APP_PASSWORD: ${{ secrets.stitch-app-password }}
         run: deployments/db/00-init-roles.sh
 
-      # Restore only into an empty database, so a redeploy never overwrites
-      # data. The restore is a single transaction, so a failed or cancelled
-      # one leaves the database empty and the next run tries again. To refresh
-      # from a newer backup, drop the database (e.g. toggle the PR's
-      # 'no-deploy' label) and let the next run recreate it.
       - name: Check whether the database is empty
         id: check-empty
         if: ${{ inputs.restore-from-backup }}
@@ -201,9 +190,6 @@ jobs:
             echo "empty=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # A run that died mid-restore can leave its connection open on the server,
-      # holding locks that block the next restore until it times out. Nothing
-      # useful is connected to an empty database, so close whatever is there.
       - name: Close leftover connections
         if: ${{ steps.check-empty.outputs.empty == 'true' }}
         env:
@@ -227,8 +213,6 @@ jobs:
           : "${RESTORE_AZURE_CLIENT_ID:?Missing required variable RESTORE_AZURE_CLIENT_ID}"
           : "${AZURE_TENANT_ID:?Missing required secret AZURE_TENANT_ID}"
 
-      # The restore identity only holds a blob-reader role on the backups
-      # containers, so it has no subscription to select.
       - name: Azure login
         if: ${{ steps.check-empty.outputs.empty == 'true' }}
         uses: azure/login@v3

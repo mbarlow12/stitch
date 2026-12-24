@@ -1,5 +1,3 @@
-"""Integration tests for JIT user provisioning in require_user."""
-
 import pytest
 from sqlalchemy import select
 
@@ -48,14 +46,6 @@ async def test_require_user_provisions_user_row(
 async def test_provisioned_user_survives_request_rollback(
     integration_session_factory, existing
 ):
-    """Provisioning commits in its own session, so a failing request keeps the row.
-
-    Steps run in request order: provisioning (a dependency), then a handler
-    write through the request's session, then a failure. The handler's row
-    must be gone, proving the request really rolled back. The in-memory test
-    database shares one connection between sessions, so a handler write made
-    before provisioning would be committed along with it.
-    """
     sub = "auth0|user-1"
     if existing:
         async with integration_session_factory() as session:

@@ -27,18 +27,10 @@ const COLUMN_LABELS = {
   primary_hydrocarbon_group: "Primary hydrocarbon group",
 };
 
-// A merge candidate joins exactly two resources, so the selection caps at
-// two. The backend accepts >=2, but surfacing larger groups here would
-// promise more than the review page is designed to handle.
 const MERGE_SELECTION_LIMIT = 2;
 
 const MERGE_REVIEW_PATH = "/merge-candidate-review";
 
-// The API answers a rejected proposal with a developer-facing sentence (e.g.
-// "A pending merge candidate already exists for resources [3, 7]."), so the
-// cases a user can hit by picking a pair are reworded here. Matching on the
-// message is the only signal the API gives; anything unrecognised falls back
-// to the API's own text.
 function getProposeMergeErrorMessage(error) {
   const message = error?.message ?? "";
   if (/pending merge candidate already exists/i.test(message)) {
@@ -59,9 +51,6 @@ function getProposeMergeErrorMessage(error) {
   return `Could not propose the merge: ${message || "unknown error"}`;
 }
 
-// Floats at the bottom of the screen while a merge is being picked, naming the
-// picked fields so they stay visible when they are on another page or
-// filtered out. After a successful proposal it confirms and links to review.
 function MergeSelectionBar({
   selection,
   onRemove,
@@ -178,11 +167,6 @@ export default function ResourcesView({ className = "", endpoint }) {
     setFilters,
   } = useListState();
 
-  // The search box holds its own text while you type; only submit and clear
-  // write to the URL, so typing does not rewrite history or refetch per
-  // keystroke. When the URL's q changes underneath us — back/forward, or the
-  // logotype reset — re-seed the box to match. This is React's documented
-  // "adjusting state when a prop changes" pattern, which avoids an effect.
   const [searchText, setSearchText] = useState(q);
   const [lastQ, setLastQ] = useState(q);
   if (q !== lastQ) {
@@ -190,10 +174,6 @@ export default function ResourcesView({ className = "", endpoint }) {
     setSearchText(q);
   }
 
-  // The controls reflect every click immediately, but the query waits until
-  // clicking settles so a burst of filter/sort/page changes sends one request.
-  // The params are serialized because `filters` is a new object each render,
-  // which would otherwise restart the debounce timer forever.
   const listParamsKey = JSON.stringify({
     page,
     page_size: pageSize,
@@ -204,8 +184,6 @@ export default function ResourcesView({ className = "", endpoint }) {
   });
   const debouncedListParamsKey = useDebouncedValue(listParamsKey);
 
-  // Rebuilt field by field: JSON drops undefined keys, and useResources should
-  // see the same param shape whether or not a search or sort is active.
   const settledListParams = JSON.parse(debouncedListParamsKey);
 
   const { data, isLoading, isFetching, isError, error, refetch } = useResources(
@@ -262,10 +240,6 @@ export default function ResourcesView({ className = "", endpoint }) {
 
   const handleSortChange = (newSortConfig) => setSort(newSortConfig);
 
-  // Row-level multi-select feeds the merge bar below. Only rendered when the
-  // caller can create merge candidates; the backend enforces the same
-  // permission. The selection is remembered for the session so it survives
-  // opening a resource to check it and coming back.
   const canProposeMerge = useHasPermission("merge-candidate:create");
   const [mergeSelection, setMergeSelection] = useState(() =>
     getRememberedMergeSelection(endpoint),
@@ -278,8 +252,6 @@ export default function ResourcesView({ className = "", endpoint }) {
     rememberMergeSelection(endpoint, next);
   };
 
-  // Any change to the picked pair makes the last proposal's outcome (an error
-  // or the "proposed" confirmation) stale, so it is cleared alongside.
   const changeMergeSelection = (next) => {
     createMergeCandidate.reset();
     saveMergeSelection(next);
@@ -308,8 +280,6 @@ export default function ResourcesView({ className = "", endpoint }) {
 
   const handleClearMergeSelection = () => changeMergeSelection([]);
 
-  // Stays on the list so the user can keep working through it; the bar then
-  // confirms the proposal and links to the review queue.
   const handleProposeMerge = () => {
     createMergeCandidate.mutate(
       mergeSelection.map((entry) => entry.id),

@@ -1,5 +1,3 @@
-"""Unit tests for the auth package and the /auth/me route."""
-
 from unittest.mock import patch
 
 import pytest

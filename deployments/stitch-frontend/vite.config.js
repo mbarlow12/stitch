@@ -48,7 +48,6 @@ export default defineConfig(({ mode }) => {
       port: 3000,
     },
     build: {
-      // The public user guide is a second page sharing the app's stylesheet.
       rolldownOptions: {
         input: {
           main: resolve(import.meta.dirname, "index.html"),

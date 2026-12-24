@@ -60,8 +60,6 @@ latest() {
     --account-name "$account" --container-name "$container" \
     --prefix "$path" --num-results "*" --query "[].name" --output tsv)"
 
-  # The backup job names each dump by its UTC timestamp, so the last one in
-  # sort order is the newest. Anything else under the prefix is ignored.
   newest="$(grep -E "$BACKUP_NAME_PATTERN" <<<"$names" | sort | tail -n 1 || true)"
 
   if [ -z "$newest" ]; then
@@ -72,8 +70,6 @@ latest() {
   echo "https://$account.blob.core.windows.net/$container/$newest"
 }
 
-# CI logs and PR comments show the backup URL, so refuse one with a query
-# string (which could hold a SAS token) and never print that part.
 resolve() {
   if [ -z "$backup_url" ]; then
     latest
@@ -100,10 +96,6 @@ restore() {
   az storage blob download --auth-mode login --blob-url "$backup_url" \
     --file "$scratch/dump" --no-progress --output none
 
-  # Use the image the backup job dumps with: an older pg_restore can't read
-  # its archives. Restoring without owners or grants leaves every object owned
-  # by --user, so the default privileges from 00-init-roles.sh give stitch_app
-  # the same access it has after a migration.
   echo "Restoring into $database as $user"
   PGUSER="$user" docker run --rm --interactive \
     --add-host host.docker.internal:host-gateway \

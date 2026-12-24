@@ -77,8 +77,6 @@ def _unauthorized(detail: str) -> HTTPException:
 
 class Auth0AuthProvider(Auth0FastAPI):
     async def authenticate(self, request: Request) -> TokenClaims:
-        # Checked here so a missing or malformed header gets a 401; the
-        # library would answer 400. DPoP stays accepted (library default).
         auth_header = request.headers.get("Authorization")
         if not auth_header:
             raise _unauthorized("Missing Authorization header")

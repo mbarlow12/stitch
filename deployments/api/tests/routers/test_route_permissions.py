@@ -1,5 +1,3 @@
-"""Every route is wired to exactly the permissions it should require."""
-
 import inspect
 
 from fastapi.dependencies.models import Dependant
