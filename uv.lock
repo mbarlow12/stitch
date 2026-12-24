@@ -12,6 +12,7 @@ members = [
     "stitch",
     "stitch-api",
     "stitch-client",
+    "stitch-db",
     "stitch-llm",
     "stitch-observability",
     "stitch-ogsi",
@@ -1769,6 +1770,29 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-anyio", specifier = ">=0.0.0" },
+]
+
+[[package]]
+name = "stitch-db"
+version = "0.1.0"
+source = { editable = "packages/stitch-db" }
+dependencies = [
+    { name = "sqlalchemy" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "sqlalchemy", specifier = ">=2.0.44" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
+    { name = "pytest", specifier = ">=9.2.0" },
 ]
 
 [[package]]

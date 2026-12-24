@@ -11,6 +11,7 @@ members = [
   "deployments/seed",
   "deployments/stitch-llm",
   "packages/stitch-client",
+  "packages/stitch-db",
   "packages/stitch-observability",
   "packages/stitch-ogsi",
 ]

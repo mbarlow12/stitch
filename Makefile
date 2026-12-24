@@ -85,6 +85,13 @@ pkg-test-client:
 pkg-test-exact-client:
 	$(MAKE) uv-test-target-exact PKG=stitch-client TEST_PATH=packages/stitch-client
 
+pkg-build-db:
+	$(UV) build --package stitch-db
+pkg-test-db:
+	$(MAKE) uv-test-target PKG=stitch-db TEST_PATH=packages/stitch-db
+pkg-test-exact-db:
+	$(MAKE) uv-test-target-exact PKG=stitch-db TEST_PATH=packages/stitch-db
+
 pkg-build-ogsi:
 	$(UV) build --package stitch-ogsi
 pkg-test-ogsi:
@@ -99,9 +106,9 @@ pkg-test-observability:
 pkg-test-exact-observability:
 	$(MAKE) uv-test-target-exact PKG=stitch-observability TEST_PATH=packages/stitch-observability
 
-pkg-build: pkg-build-auth pkg-build-client pkg-build-models pkg-build-ogsi pkg-build-observability
-pkg-test: pkg-test-auth pkg-test-client pkg-test-models pkg-test-ogsi pkg-test-observability
-pkg-test-exact: pkg-test-exact-auth pkg-test-exact-client pkg-test-exact-models pkg-test-exact-ogsi pkg-test-exact-observability
+pkg-build: pkg-build-auth pkg-build-client pkg-build-db pkg-build-models pkg-build-ogsi pkg-build-observability
+pkg-test: pkg-test-auth pkg-test-client pkg-test-db pkg-test-models pkg-test-ogsi pkg-test-observability
+pkg-test-exact: pkg-test-exact-auth pkg-test-exact-client pkg-test-exact-db pkg-test-exact-models pkg-test-exact-ogsi pkg-test-exact-observability
 
 # ---------------------------------------------------------------------
 # Deployments
@@ -299,6 +306,7 @@ db-restore:
 .PHONY: pkg-build pkg-test pkg-test-exact
 .PHONY: pkg-build-auth pkg-test-auth pkg-test-exact-auth
 .PHONY: pkg-build-client pkg-test-client pkg-test-exact-client
+.PHONY: pkg-build-db pkg-test-db pkg-test-exact-db
 .PHONY: pkg-build-models pkg-test-models pkg-test-exact-models
 .PHONY: pkg-build-ogsi pkg-test-ogsi pkg-test-exact-ogsi
 .PHONY: pkg-build-observability pkg-test-observability pkg-test-exact-observability
