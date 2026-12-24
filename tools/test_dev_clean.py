@@ -79,6 +79,28 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(git("show", "pr/example:new.js"), "const n = 1;")
         self.assertEqual(git("branch", "--show-current"), "feature")
 
+    def test_inline_comment_needs_review(self):
+        self.baseline()
+        Path("a.py").write_text(Path("a.py").read_text().replace("x = 1", "x = 9"))
+        git("commit", "-qam", "change a commented line")
+        with self.assertRaisesRegex(SystemExit, "Resolve"):
+            export("inline", ".", "dev-clean")
+        self.assertEqual(git("rev-parse", "pr/inline"), git("rev-parse", "main"))
+        pending = Path("../stitch-pr-inline/a.py").read_text()
+        self.assertIn("x = 1  # keep", pending)
+        self.assertIn("x = 9", pending)
+
+    def test_reject_new_prose(self):
+        self.baseline()
+        Path("notes.md").write_text("unwanted")
+        Path("a.py").write_text("# new comment\n" + Path("a.py").read_text())
+        git("add", ".")
+        git("commit", "-qm", "notes")
+        with self.assertRaisesRegex(SystemExit, "Cleanup required") as failure:
+            export("notes", ".", "dev-clean")
+        self.assertIn("a.py", str(failure.exception))
+        self.assertIn("notes.md", str(failure.exception))
+
     def test_conflict(self):
         self.baseline()
         for branch, value in (("main", "3"), ("feature", "4")):
