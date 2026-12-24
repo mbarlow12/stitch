@@ -1,0 +1,56 @@
+name: Refresh dev-clean
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-clean
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'mbarlow12/stitch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - run: make test-dev-clean
+      - id: generate
+        run: |
+          git config user.name 'dev-clean[bot]'
+          git config user.email 'dev-clean[bot]@users.noreply.github.com'
+          previous=()
+          if git show-ref --verify --quiet refs/remotes/origin/dev-clean; then
+            previous=(--previous origin/dev-clean)
+          fi
+          commit=$(uv run --no-project --with tree-sitter-language-pack==0.9.0 --with ruff==0.17.3 python tools/dev_clean.py refresh "${previous[@]}")
+          if [[ "$commit" == "$(git rev-parse --verify --quiet origin/dev-clean)" ]]; then
+            exit 0
+          fi
+          if ! git diff --quiet origin/dev-clean "$commit" -- .github/workflows; then
+            echo "workflows=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@v2
+        id: app
+        if: steps.generate.outputs.workflows == 'true'
+        with:
+          app-id: ${{ vars.DEV_CLEAN_APP_ID }}
+          private-key: ${{ secrets.DEV_CLEAN_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - if: steps.generate.outputs.commit
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          COMMIT: ${{ steps.generate.outputs.commit }}
+        run: |
+          gh auth setup-git
+          git push origin "$COMMIT:refs/heads/dev-clean"

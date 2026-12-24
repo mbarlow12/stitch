@@ -317,3 +317,16 @@ db-restore:
 # Docker
 .PHONY: clean-docker dev-docker reboot-docker reboot-docker-heavy db-restore
 .PHONY: stack-frontend-dev follow-stack-logs
+
+CLEAN_PYTHON := $(UV) run --no-project --with tree-sitter-language-pack==0.9.0 --with ruff==0.17.3 python
+
+.PHONY: export-pr verify-clean test-dev-clean
+export-pr:
+	@test -n "$(NAME)" || { echo "Usage: make export-pr NAME=my-feature"; exit 1; }
+	$(CLEAN_PYTHON) tools/dev_clean.py export "$(NAME)"
+
+verify-clean:
+	$(CLEAN_PYTHON) tools/dev_clean.py verify
+
+test-dev-clean:
+	$(CLEAN_PYTHON) -m unittest discover -s tools -p test_dev_clean.py
