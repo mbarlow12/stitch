@@ -1782,6 +1782,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "psycopg", extra = ["binary"] },
     { name = "pytest" },
 ]
 
@@ -1789,7 +1790,10 @@ dev = [
 requires-dist = [{ name = "sqlalchemy", specifier = ">=2.0.44" }]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9.2.0" }]
+dev = [
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
+    { name = "pytest", specifier = ">=9.2.0" },
+]
 
 [[package]]
 name = "stitch-llm"

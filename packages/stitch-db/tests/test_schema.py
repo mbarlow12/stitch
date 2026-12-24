@@ -37,21 +37,21 @@ def test_postgres_ddl():
 )
 def test_invalid_source_values(seeded, values):
     row = dict(source_pk=1, colname="name") | values
-    with pytest.raises(IntegrityError, match="CHECK"):
+    with pytest.raises(IntegrityError, match="ck_source_value_"):
         seeded.execute(sa.insert(schema.SourceValue), row)
 
 
 def test_source_value_uniqueness_and_sql_null(seeded):
     row = dict(source_pk=1, colname="latitude", value_num=0, value_json=None)
     seeded.execute(sa.insert(schema.SourceValue), row)
-    with pytest.raises(IntegrityError, match="UNIQUE"):
+    with pytest.raises(IntegrityError, match="uq_source_value_colname"):
         seeded.execute(sa.insert(schema.SourceValue), row)
 
 
 @pytest.mark.parametrize("mask", [-1, 4])
 def test_invalid_permission_mask(seeded, mask):
     row = dict(resource_id=1, permission_mask=mask, provenance={})
-    with pytest.raises(IntegrityError, match="CHECK"):
+    with pytest.raises(IntegrityError, match="ck_resource_state_permission_mask"):
         seeded.execute(sa.insert(schema.ResourceState), row)
 
 
@@ -59,7 +59,7 @@ def test_unique_membership(seeded):
     audit = dict(created_by_id=1, last_updated_by_id=1)
     row = dict(resource_id=1, source_pk=1, source="new-source", **audit)
     seeded.execute(sa.insert(schema.Membership), row)
-    with pytest.raises(IntegrityError, match="UNIQUE"):
+    with pytest.raises(IntegrityError, match="uq_membership_resource_source"):
         seeded.execute(sa.insert(schema.Membership), row)
 
 
@@ -68,5 +68,5 @@ def test_unique_merge_item(seeded):
     seeded.execute(sa.insert(schema.MergeCandidate), row)
     item = dict(merge_candidate_id=1, resource_id=1, position=0)
     seeded.execute(sa.insert(schema.MergeCandidateItem), item)
-    with pytest.raises(IntegrityError, match="UNIQUE"):
+    with pytest.raises(IntegrityError, match="uc_merge_candidate_resource_id"):
         seeded.execute(sa.insert(schema.MergeCandidateItem), dict(item, position=1))

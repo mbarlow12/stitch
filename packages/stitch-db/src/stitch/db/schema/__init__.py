@@ -1,19 +1,18 @@
-"""Independent SQLAlchemy metadata for the Stitch persistence schema."""
+"""Independent PostgreSQL schema for Stitch."""
 
 from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint
 from sqlalchemy import DateTime, SmallInteger, String
+from sqlalchemy.dialects.postgresql import BIGINT, DOUBLE_PRECISION, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .common import BIGINT, FLOAT, JSON, JSON_NULL, Audited, Base as Base
+from .common import Audited, Base as Base
 
 
 class Dataset(Base):
     __tablename__ = "datasets"
-    # SQLite does not enforce VARCHAR lengths.
-    __table_args__ = (CheckConstraint("length(key) <= 10", name="ck_dataset_key"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(String(10), unique=True)
@@ -22,7 +21,7 @@ class Dataset(Base):
     visibility: Mapped[str]
     default_priority: Mapped[int] = mapped_column(unique=True)
     metadata_: Mapped[dict[str, object]] = mapped_column(
-        "metadata", JSON_NULL, server_default="{}"
+        "metadata", JSONB(none_as_null=True), server_default="{}"
     )
 
 
@@ -51,7 +50,7 @@ class Source(Audited, Base):
 
     id: Mapped[int] = mapped_column(BIGINT, primary_key=True)
     source: Mapped[str] = mapped_column(ForeignKey(Dataset.key))
-    source_record: Mapped[dict[str, object]] = mapped_column(JSON)
+    source_record: Mapped[dict[str, object]] = mapped_column(JSONB)
 
 
 class MembershipStatus(StrEnum):
@@ -114,14 +113,14 @@ class ResourceState(Base):
     production_conventionality: Mapped[str | None]
     primary_hydrocarbon_group: Mapped[str | None]
     field_status: Mapped[str | None]
-    latitude: Mapped[float | None] = mapped_column(FLOAT)
-    longitude: Mapped[float | None] = mapped_column(FLOAT)
+    latitude: Mapped[float | None] = mapped_column(DOUBLE_PRECISION)
+    longitude: Mapped[float | None] = mapped_column(DOUBLE_PRECISION)
     discovery_year: Mapped[int | None]
     production_start_year: Mapped[int | None]
     fid_year: Mapped[int | None]
-    owners: Mapped[list[object] | None] = mapped_column(JSON_NULL)
-    operators: Mapped[list[object] | None] = mapped_column(JSON_NULL)
-    provenance: Mapped[dict[str, object]] = mapped_column(JSON)
+    owners: Mapped[list[object] | None] = mapped_column(JSONB(none_as_null=True))
+    operators: Mapped[list[object] | None] = mapped_column(JSONB(none_as_null=True))
+    provenance: Mapped[dict[str, object]] = mapped_column(JSONB)
 
 
 # The long-form value and priority tables use the same 18 attributes as the state table.
@@ -153,8 +152,9 @@ class SourceValue(Base):
     source_pk: Mapped[int] = mapped_column(ForeignKey(Source.id, ondelete="CASCADE"))
     colname: Mapped[str] = mapped_column(String(50))
     value_text: Mapped[str | None]
-    value_num: Mapped[float | None] = mapped_column(FLOAT)
-    value_json: Mapped[object | None] = mapped_column(JSON_NULL)
+    value_num: Mapped[float | None] = mapped_column(DOUBLE_PRECISION)
+    # Bind absent values as SQL NULL for the exactly-one-value constraint.
+    value_json: Mapped[object | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class FieldPriority(Audited, Base):

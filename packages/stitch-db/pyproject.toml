@@ -1,7 +1,7 @@
 [project]
 name = "stitch-db"
 version = "0.1.0"
-description = "Persistence protocols and SQLAlchemy schema for Stitch"
+description = "Persistence protocols and PostgreSQL schema for Stitch"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = ["sqlalchemy>=2.0.44"]
@@ -14,7 +14,7 @@ build-backend = "uv_build"
 module-name = "stitch.db"
 
 [dependency-groups]
-dev = ["pytest>=9.2.0"]
+dev = ["psycopg[binary]>=3.3.6", "pytest>=9.2.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
