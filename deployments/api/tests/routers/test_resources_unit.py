@@ -3,7 +3,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 from starlette.status import HTTP_404_NOT_FOUND
-from stitch.ogsi.model import OGFieldListItemView, OilGasFieldBase
+from stitch.ogsi.model import (
+    SOURCE_PRIORITY,
+    OGFieldListItemWithSourcesView,
+    OilGasFieldBase,
+)
 
 
 from tests.factories import ResourceCreateFactory, SourceFactory
@@ -135,10 +139,11 @@ class TestGetAllResourcesUnit:
         mock_uow,
     ):
         list_items = [
-            OGFieldListItemView(
+            OGFieldListItemWithSourcesView(
                 id=i,
                 data=OilGasFieldBase(name=f"R{i}", country=None),
                 provenance={"name": "rmi"},
+                sources=["rmi"],
             )
             for i in range(10, 13)
         ]
@@ -209,9 +214,40 @@ class TestListResourcesFilterOptionsUnit:
     async def test_options_use_the_lists_filters_and_licensed_sources(
         self, client, mock_uow
     ):
-        with patch("stitch.api.v2.persistence.sqlalchemy.resources") as mock_repo:
-            mock_repo.query = AsyncMock(return_value=([], 0))
-            mock_repo.filter_options = AsyncMock(return_value=FILTER_OPTIONS)
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+            mock_repo.filter_options = AsyncMock(
+                return_value=dict(
+                    basin=[],
+                    country=["CAN", "USA"],
+                    field_status=[],
+                    primary_hydrocarbon_group=[],
+                    region=[],
+                    state_province=[],
+                )
+            )
+
+            response = await client.get("/oil-gas-fields/filter-options")
+
+        assert response.status_code == 200
+        mock_repo.filter_options.assert_awaited_once()
+        call_kwargs = mock_repo.filter_options.call_args.kwargs
+        assert call_kwargs["licensed_sources"] == frozenset(SOURCE_PRIORITY)
+
+    @pytest.mark.anyio
+    async def test_passes_filter_params(self, client, mock_uow):
+        """The current selections reach the action, so options can cascade."""
+
+        with patch("stitch.api.v2.oil_gas_fields.resource_actions") as mock_repo:
+            mock_repo.filter_options = AsyncMock(
+                return_value=dict(
+                    basin=[],
+                    country=[],
+                    field_status=[],
+                    primary_hydrocarbon_group=[],
+                    region=[],
+                    state_province=[],
+                )
+            )
 
             response = await client.get(
                 "/oil-gas-fields"
